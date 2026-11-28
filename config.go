@@ -1,0 +1,312 @@
+package authgo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Config configure authgo. Seuls DB et BaseURL sont obligatoires.
+type Config struct {
+	// DB : *pgxpool.Pool, *pgx.Conn ou pgx.Tx (tout ce qui implémente DB).
+	DB DB
+	// BaseURL : URL publique de l'API, ex. "https://api.monsaas.com".
+	BaseURL string
+	// BasePath : préfixe de montage. Défaut "/api/auth".
+	BasePath string
+	// TrustedOrigins : origines front autorisées (CORS + protection CSRF + redirections),
+	// ex. "https://app.monsaas.com". L'origine de BaseURL est toujours de confiance.
+	TrustedOrigins []string
+	// TrustProxyHeaders : lit X-Forwarded-For / X-Real-IP (à activer derrière un reverse proxy
+	// que tu contrôles, sinon l'IP est falsifiable).
+	TrustProxyHeaders bool
+
+	Session          SessionConfig
+	Cookie           CookieConfig
+	EmailAndPassword EmailAndPasswordConfig
+	RateLimit        RateLimitConfig
+	Hooks            Hooks
+	OAuth            OAuthConfig
+	TwoFactor        TwoFactorConfig
+	Passkey          PasskeyConfig
+	SMS              SMSConfig
+	Logger           *slog.Logger
+}
+
+// SMSConfig : envoi de SMS (vérification d'un numéro, code de secours 2FA). authgo ne parle à aucun opérateur :
+// tu branches ton fournisseur (Twilio, Vonage, une passerelle locale...). Les numéros sont stockés seulement
+// une fois vérifiés, et les envois sont plafonnés car un SMS coûte de l'argent et attire les abus.
+type SMSConfig struct {
+	// Send est appelé en arrière-plan. Le texte du message (et sa langue) sont à toi : authgo donne le code.
+	Send func(ctx context.Context, m SMSMessage) error
+	// CodeExpiresIn : validité du code de vérification d'un numéro. Défaut 10 minutes.
+	CodeExpiresIn time.Duration
+	// MaxPerUserPerHour : SMS par utilisateur et par heure (vérification + 2FA). Défaut 5.
+	MaxPerUserPerHour int
+	// MaxPerPhonePerDay : SMS par numéro et par jour, tous utilisateurs confondus. Défaut 10.
+	MaxPerPhonePerDay int
+}
+
+// SMSMessage : code à envoyer. Purpose : "verify_phone" ou "two_factor".
+type SMSMessage struct {
+	User      User
+	Phone     string // E.164
+	Code      string
+	Purpose   string
+	ExpiresIn time.Duration
+}
+
+// PasskeyConfig : connexion par passkey (WebAuthn : Face ID, Touch ID, Windows Hello, clé de sécurité).
+// Les passkeys sont liées à un domaine : RPID ne pourra plus changer sans invalider toutes les passkeys.
+type PasskeyConfig struct {
+	Enabled bool
+	// RPID : domaine de ton site sans schéma ni port, ex. "monsaas.com" (couvre app.monsaas.com).
+	// Défaut : hôte de la première TrustedOrigins.
+	RPID string
+	// RPName : nom affiché par le navigateur. Défaut : RPID.
+	RPName string
+	// RPOrigins : origines front autorisées à faire la cérémonie. Défaut : TrustedOrigins.
+	RPOrigins []string
+}
+
+// TwoFactorConfig : double authentification par application TOTP (Google Authenticator, 1Password...).
+// Ne la désactive pas tant que des utilisateurs l'ont activée : leur connexion serait refusée
+// (jamais contournée).
+type TwoFactorConfig struct {
+	Enabled bool
+	// Issuer : nom affiché dans l'application d'authentification. Défaut : hôte de BaseURL.
+	Issuer string
+	// TrustDeviceExpiresIn : durée pendant laquelle « faire confiance à cet appareil » dispense du code
+	// (twoFactor.verify({ trustDevice: true })). Défaut 30 jours.
+	TrustDeviceExpiresIn time.Duration
+	// DisableTrustedDevices : interdit complètement la fonction (le code est toujours demandé).
+	DisableTrustedDevices bool
+	// SendOTP active le code de secours par email : un utilisateur qui a perdu son application et ses
+	// codes de secours reçoit un code à 6 chiffres (appelé en arrière-plan, comme les autres emails).
+	// Attention : ce fallback rend la 2FA aussi fragile que la boîte mail. À toi de choisir.
+	SendOTP func(ctx context.Context, m OTPMessage) error
+	// OTPExpiresIn : durée de validité du code envoyé. Défaut 5 minutes.
+	OTPExpiresIn time.Duration
+	// EncryptionKey : 32 octets (AES-256) qui chiffrent les secrets TOTP en base.
+	// Génère-la une fois (ex. `openssl rand -base64 32`), garde-la hors de la base, ne la change pas.
+	EncryptionKey []byte
+}
+
+type SessionConfig struct {
+	// ExpiresIn : durée de vie d'une session. Défaut 7 jours.
+	ExpiresIn time.Duration
+	// UpdateAge : la session est prolongée si elle n'a pas été touchée depuis cette durée.
+	// Défaut 24 h.
+	UpdateAge time.Duration
+}
+
+type CookieConfig struct {
+	// Name : défaut "auth_session" (préfixé par "__Secure-" en https).
+	Name string
+	// Domain : ex. ".monsaas.com" pour partager la session entre sous-domaines.
+	Domain string
+	// SameSite : défaut Lax. Mettre http.SameSiteNoneMode si le front est sur un autre
+	// *site* que l'API (exige BaseURL en https).
+	SameSite http.SameSite
+}
+
+type EmailAndPasswordConfig struct {
+	MinPasswordLength int // défaut 8
+	MaxPasswordLength int // défaut 128
+
+	// RequireEmailVerification : refuse la connexion tant que l'email n'est pas vérifié.
+	// Exige SendVerificationEmail.
+	RequireEmailVerification bool
+	// SendVerificationOnSignUp : envoie l'email de vérification à l'inscription
+	// (implicite si RequireEmailVerification).
+	SendVerificationOnSignUp bool
+	// DisableAutoSignIn : pas de session automatique après l'inscription.
+	DisableAutoSignIn bool
+
+	ResetPasswordTokenExpiresIn time.Duration // défaut 1 h
+	VerificationTokenExpiresIn  time.Duration // défaut 24 h
+
+	// Envoi des emails : à toi de brancher Resend, SES, SMTP, etc.
+	// Appelés en arrière-plan (goroutine) : ne bloquent pas la réponse HTTP.
+	SendResetPassword     func(ctx context.Context, m EmailPayload) error
+	SendVerificationEmail func(ctx context.Context, m EmailPayload) error
+}
+
+// OTPMessage : code à usage unique à envoyer par email (ou SMS, si tu as le numéro de l'utilisateur).
+type OTPMessage struct {
+	User      User
+	Code      string
+	ExpiresIn time.Duration
+}
+
+type EmailPayload struct {
+	User  User
+	URL   string // lien à mettre dans l'email
+	Token string
+}
+
+type RateLimitConfig struct {
+	Disabled bool
+	Window   time.Duration // défaut 1 min
+	Max      int           // défaut 10 requêtes / fenêtre / IP / endpoint sensible
+}
+
+type Hooks struct {
+	// OnUserCreated est appelé après l'inscription. Une erreur est loggée mais
+	// n'annule pas l'inscription.
+	OnUserCreated func(ctx context.Context, u User) error
+
+	// BeforeUserCreate est appelé avant toute création de compte (email, OAuth, ID token).
+	// Renvoyer une erreur refuse la création : utilise authgo.NewError pour choisir le code et le
+	// message vus par le client (sinon USER_CREATION_REJECTED). Ex. : liste d'invitations, domaines interdits.
+	BeforeUserCreate func(ctx context.Context, d UserDraft) error
+
+	// OnSessionCreated est appelé après chaque ouverture de session (toutes méthodes de connexion).
+	// Une erreur est loggée mais n'annule pas la connexion.
+	OnSessionCreated func(ctx context.Context, e SessionEvent) error
+}
+
+// UserDraft décrit un compte sur le point d'être créé. Method : "email" ou "oauth:{fournisseur}".
+type UserDraft struct {
+	Email  string
+	Name   string
+	Method string
+}
+
+type SessionEvent struct {
+	User    User
+	Session Session
+}
+
+func (c *Config) applyDefaults() error {
+	if c.DB == nil {
+		return errors.New("authgo: Config.DB est requis")
+	}
+	u, err := url.Parse(c.BaseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return errors.New("authgo: Config.BaseURL doit être une URL absolue (ex. https://api.monsaas.com)")
+	}
+	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
+	if c.BasePath == "" {
+		c.BasePath = "/api/auth"
+	}
+	c.BasePath = "/" + strings.Trim(c.BasePath, "/")
+
+	if c.Session.ExpiresIn <= 0 {
+		c.Session.ExpiresIn = 7 * 24 * time.Hour
+	}
+	if c.Session.UpdateAge <= 0 {
+		c.Session.UpdateAge = 24 * time.Hour
+	}
+	if c.Cookie.Name == "" {
+		c.Cookie.Name = "auth_session"
+	}
+	if c.Cookie.SameSite == 0 {
+		c.Cookie.SameSite = http.SameSiteLaxMode
+	}
+	ep := &c.EmailAndPassword
+	if ep.MinPasswordLength <= 0 {
+		ep.MinPasswordLength = 8
+	}
+	if ep.MaxPasswordLength <= 0 {
+		ep.MaxPasswordLength = 128
+	}
+	if ep.ResetPasswordTokenExpiresIn <= 0 {
+		ep.ResetPasswordTokenExpiresIn = time.Hour
+	}
+	if ep.VerificationTokenExpiresIn <= 0 {
+		ep.VerificationTokenExpiresIn = 24 * time.Hour
+	}
+	if c.RateLimit.Window <= 0 {
+		c.RateLimit.Window = time.Minute
+	}
+	if c.RateLimit.Max <= 0 {
+		c.RateLimit.Max = 10
+	}
+	if c.SMS.CodeExpiresIn <= 0 {
+		c.SMS.CodeExpiresIn = 10 * time.Minute
+	}
+	if c.SMS.MaxPerUserPerHour <= 0 {
+		c.SMS.MaxPerUserPerHour = 5
+	}
+	if c.SMS.MaxPerPhonePerDay <= 0 {
+		c.SMS.MaxPerPhonePerDay = 10
+	}
+	if c.Logger == nil {
+		c.Logger = slog.Default()
+	}
+
+	if c.TwoFactor.Enabled {
+		if len(c.TwoFactor.EncryptionKey) != 32 {
+			return errors.New("authgo: TwoFactor.EncryptionKey doit faire exactement 32 octets")
+		}
+		if c.TwoFactor.Issuer == "" {
+			c.TwoFactor.Issuer = u.Hostname()
+		}
+		if c.TwoFactor.OTPExpiresIn <= 0 {
+			c.TwoFactor.OTPExpiresIn = 5 * time.Minute
+		}
+		if c.TwoFactor.TrustDeviceExpiresIn <= 0 {
+			c.TwoFactor.TrustDeviceExpiresIn = 30 * 24 * time.Hour
+		}
+	}
+
+	if c.Passkey.Enabled {
+		if len(c.Passkey.RPOrigins) == 0 {
+			c.Passkey.RPOrigins = c.TrustedOrigins
+		}
+		if len(c.Passkey.RPOrigins) == 0 {
+			return errors.New("authgo: Passkey exige RPOrigins ou TrustedOrigins (l'origine de ton front)")
+		}
+		if c.Passkey.RPID == "" {
+			if pu, err := url.Parse(c.Passkey.RPOrigins[0]); err == nil {
+				c.Passkey.RPID = pu.Hostname()
+			}
+		}
+		if c.Passkey.RPName == "" {
+			c.Passkey.RPName = c.Passkey.RPID
+		}
+		// Le navigateur refuse un RPID qui n'est pas l'hôte de la page ou l'un de ses domaines parents :
+		// on le détecte ici plutôt qu'avec une erreur obscure au premier essai.
+		for _, o := range c.Passkey.RPOrigins {
+			ou, err := url.Parse(o)
+			if err != nil || (ou.Scheme != "http" && ou.Scheme != "https") {
+				continue // origines d'apps natives (android:apk-key-hash:...) : non vérifiables ici
+			}
+			if h := ou.Hostname(); h != c.Passkey.RPID && !strings.HasSuffix(h, "."+c.Passkey.RPID) {
+				return fmt.Errorf("authgo: Passkey.RPID %q doit être l'hôte de l'origine %q ou l'un de ses domaines parents", c.Passkey.RPID, o)
+			}
+		}
+	}
+
+	if c.OAuth.StoreTokens && len(c.OAuth.TokenEncryptionKey) != 32 {
+		return errors.New("authgo: OAuth.TokenEncryptionKey doit faire exactement 32 octets avec StoreTokens")
+	}
+
+	seen := map[string]bool{}
+	for _, p := range c.OAuth.Providers {
+		if err := p.validate(); err != nil {
+			return err
+		}
+		if p.ResponseMode == "form_post" && u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
+			return fmt.Errorf("authgo: fournisseur %q (form_post) exige un BaseURL en https : le cookie du flux doit être SameSite=None; Secure", p.ID)
+		}
+		if seen[p.ID] {
+			return errors.New("authgo: fournisseur OAuth en double : " + p.ID)
+		}
+		seen[p.ID] = true
+	}
+
+	if c.Cookie.SameSite == http.SameSiteNoneMode && u.Scheme != "https" {
+		return errors.New("authgo: SameSite=None exige un BaseURL en https")
+	}
+	if ep.RequireEmailVerification && ep.SendVerificationEmail == nil {
+		return errors.New("authgo: RequireEmailVerification exige EmailAndPassword.SendVerificationEmail")
+	}
+	return nil
+}
