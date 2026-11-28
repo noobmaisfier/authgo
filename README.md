@@ -16,7 +16,7 @@ Authentification pour backends Go (`net/http` + PostgreSQL/pgx) avec un client T
 Nécessite Go 1.26+ (dépendances : pgx, golang.org/x/crypto, go-webauthn, golang-jwt).
 
 ```bash
-go get github.com/noobmaisfier/authgo   # adapte le chemin de module dans go.mod
+go get github.com/noobmaisfier/authgo
 go mod tidy
 ```
 
@@ -32,6 +32,7 @@ auth, err := authgo.New(authgo.Config{
     },
 })
 authgo.Migrate(ctx, pool)       // idempotent ; ou copie migrations/*.sql dans tes propres migrations
+auth.StartCleanup(ctx, time.Hour) // purge périodique des sessions, tokens, challenges et logs SMS expirés
 auth.Mount(mux)                 // /api/auth/*
 
 mux.Handle("GET /api/me", auth.RequireAuth(handler))   // authgo.FromContext(r.Context()).User
@@ -161,6 +162,8 @@ const res = await authClient.signIn.email({ email, password });
 if (res.data && "twoFactorRequired" in res.data) {
   await authClient.twoFactor.verify({ code, trustDevice: true });   // ou { code, backup: true }
 }
+// désactivation : mot de passe exigé (ou code TOTP pour un compte OAuth sans mot de passe)
+await authClient.twoFactor.disable({ password });                   // ou { code }
 ```
 
 **Code par email** (optionnel) : renseigne `TwoFactor.SendOTP` (ton envoi d'email ; `OTPExpiresIn`, 5 min par défaut) puis
@@ -252,9 +255,9 @@ Hooks: authgo.Hooks{
 
 - **Mots de passe** : argon2id (paramètres OWASP), comparaison en temps constant, faux hash si l'email n'existe pas.
 - **Sessions** : token aléatoire 256 bits, **seul son hash SHA-256 est en base** ; cookie HttpOnly, SameSite=Lax, Secure en https ; prolongation glissante ; ancienne session supprimée à la connexion. En mode bearer, aucun cookie n'est posé.
-- **CSRF / CORS** : les requêtes non-GET doivent venir d'une origine de confiance (ou n'avoir aucun cookie de session). Redirections (`callbackURL`, `redirectTo`) limitées aux origines de confiance.
+- **CSRF / CORS** : les requêtes non-GET doivent venir d'une origine de confiance (ou n'avoir aucun cookie d'authentification : session, challenge 2FA ou état OAuth). Redirections (`callbackURL`, `redirectTo`) limitées aux origines de confiance.
 - **Reset / vérification** : tokens à usage unique, hashés, consommés atomiquement ; le reset révoque toutes les sessions. Pas d'énumération d'emails.
-- **OAuth** : PKCE (S256), `state` à usage unique hashé et **lié au navigateur par un cookie** (anti login-CSRF), 10 min. Un email non vérifié par le fournisseur ne lie jamais un compte existant ; si le compte existant n'avait jamais vérifié son email (squat possible), son mot de passe, ses sessions et ses tokens sont supprimés avant liaison. Les tokens du fournisseur ne sont pas conservés.
+- **OAuth** : PKCE (S256), `state` à usage unique hashé et **lié au navigateur par un cookie** (anti login-CSRF), 10 min. Un email non vérifié par le fournisseur ne lie jamais un compte existant ; si le compte existant n'avait jamais vérifié son email (squat possible), son mot de passe, ses sessions et ses tokens sont supprimés avant liaison. Par défaut, les tokens du fournisseur ne sont pas conservés (sauf avec `StoreTokens: true`).
 - **ID token** (golang-jwt) : RS256 uniquement (pas de `none`, pas de HS256), expiration obligatoire, émetteur, audience, nonce.
 - **Retour Apple (`form_post`)** : seule exception à la règle CSRF (POST cross-site) ; protégé par le `state` à usage unique + le cookie de liaison, et la session n'est ouverte qu'au GET suivant, relié par un billet de 2 min à usage unique.
 - **Tokens du fournisseur** : chiffrés AES-256-GCM, liés au compte (données associées), jamais renvoyés par l'API ; révoqués chez le fournisseur au déliement ; rafraîchis une seule fois à la fois (bail en base).
