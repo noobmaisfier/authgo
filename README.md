@@ -42,6 +42,10 @@ Exemple complet et exécutable : `example/main.go`.
 
 ## TypeScript
 
+```bash
+npm install https://github.com/noobmaisfier/authgo/releases/download/v0.1.0/authgo-client-0.1.0.tgz
+```
+
 ```ts
 import { createAuthClient } from "authgo-client";
 export const authClient = createAuthClient({ baseURL: "https://api.monsaas.com" });
