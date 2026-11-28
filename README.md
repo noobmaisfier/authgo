@@ -60,6 +60,7 @@ const { data: session, isPending } = useSession(authClient);
 
 Mobile : `createAuthClient({ baseURL, mode: "bearer", tokenStorage })`.
 Succès : le JSON directement. Erreur : `{ "code": "...", "message": "..." }` avec le bon statut HTTP.
+**i18n** : tous les codes d'erreur (`error.code`, typés dans `AuthErrorCode`) sont stables et prévus pour la traduction côté front (ex. `t(\`auth.errors.${error.code}\`)`) ; les callbacks email/SMS vous laissent également choisir la langue d'envoi.
 
 ## OAuth web (Google, GitHub, ton fournisseur)
 
