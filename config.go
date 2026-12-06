@@ -9,12 +9,17 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/noobmaisfier/qlx/qt"
 )
 
-// Config configure authgo. Seuls DB et BaseURL sont obligatoires.
+// Config configure authgo. Seuls DB, BaseURL et IDKey (ou qt.SetIDKey) sont obligatoires.
 type Config struct {
 	// DB : *pgxpool.Pool, *pgx.Conn ou pgx.Tx (tout ce qui implémente DB).
 	DB DB
+	// IDKey : clé secrète (>= 16 octets) pour encoder les IDs opaques (qt.ID).
+	// Obligatoire si qt.SetIDKey n'a pas déjà été appelé au démarrage.
+	IDKey []byte
 	// BaseURL : URL publique de l'API, ex. "https://api.monsaas.com".
 	BaseURL string
 	// BasePath : préfixe de montage. Défaut "/api/auth".
@@ -61,7 +66,7 @@ type SMSConfig struct {
 
 // SMSMessage : code à envoyer par SMS ou WhatsApp.
 type SMSMessage struct {
-	User    User   // vide (User.ID == "") pour une connexion par téléphone d'un numéro encore inconnu
+	User    User   // vide (User.ID.IsZero()) pour une connexion par téléphone d'un numéro encore inconnu
 	Phone   string // E.164
 	Code    string
 	Purpose string // "verify_phone", "two_factor" ou "login"
@@ -266,7 +271,7 @@ type Hooks struct {
 	// produit rattachées à cet utilisateur. Une erreur est loggée sans rien annuler.
 	OnUserDeleted func(ctx context.Context, u User) error
 	// ExportData ajoute les données de ton produit à l'export de l'utilisateur (clé "app" du JSON exporté).
-	ExportData func(ctx context.Context, userID string) (map[string]any, error)
+	ExportData func(ctx context.Context, userID UserID) (map[string]any, error)
 
 	// OnSessionCreated est appelé après chaque ouverture de session (toutes méthodes de connexion).
 	// Une erreur est loggée mais n'annule pas la connexion.
@@ -289,6 +294,13 @@ type SessionEvent struct {
 func (c *Config) applyDefaults() error {
 	if c.DB == nil {
 		return errors.New("authgo: Config.DB est requis")
+	}
+	if len(c.IDKey) > 0 {
+		if err := qt.SetIDKey(c.IDKey); err != nil {
+			return fmt.Errorf("authgo: Config.IDKey: %w", err)
+		}
+	} else if !qt.IDKeySet() {
+		return errors.New("authgo: Config.IDKey (>= 16 octets) est requis (ou appelle qt.SetIDKey)")
 	}
 	u, err := url.Parse(c.BaseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {

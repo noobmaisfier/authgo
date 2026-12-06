@@ -27,10 +27,10 @@ func changeEmailEnv(t *testing.T) (*testEnv, *emailChangeBox) {
 	return e, box
 }
 
-func emailInDB(t *testing.T, e *testEnv, userID string) *string {
+func emailInDB(t *testing.T, e *testEnv, userID UserID) *string {
 	t.Helper()
 	var em *string
-	e.pool.QueryRow(t.Context(), `SELECT email FROM auth_users WHERE id = $1`, userID).Scan(&em)
+	e.pool.QueryRow(t.Context(), `SELECT email FROM auth_users WHERE id = $1`, userID.Int64()).Scan(&em)
 	return em
 }
 
@@ -339,7 +339,7 @@ func TestExportData(t *testing.T) {
 		c.Passkey = PasskeyConfig{Enabled: true}
 		c.TwoFactor = TwoFactorConfig{Enabled: true, EncryptionKey: testKey}
 		c.SMS = SMSConfig{Send: smsBox.send}
-		c.Hooks.ExportData = func(_ context.Context, userID string) (map[string]any, error) {
+		c.Hooks.ExportData = func(_ context.Context, userID UserID) (map[string]any, error) {
 			return map[string]any{"orders": []string{"cmd-1", "cmd-2"}, "shop": "Boutique d'Awa"}, nil
 		}
 	})
@@ -394,7 +394,7 @@ func TestExportData(t *testing.T) {
 
 func TestExportUserDataGoAPI(t *testing.T) {
 	e := newEnv(t, func(c *Config) {
-		c.Hooks.ExportData = func(context.Context, string) (map[string]any, error) {
+		c.Hooks.ExportData = func(context.Context, UserID) (map[string]any, error) {
 			return nil, errors.New("base du produit indisponible")
 		}
 	})

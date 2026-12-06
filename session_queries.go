@@ -3,75 +3,156 @@ package authgo
 import (
 	"context"
 	"time"
+
+	"github.com/noobmaisfier/authgo/db"
+	q "github.com/noobmaisfier/qlx"
+	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
+//qlx:row
+type sessionRow struct {
+	ID        SessionID
+	UserID    UserID
+	ExpiresAt time.Time
+	IPAddress qt.Null[string]
+	UserAgent qt.Null[string]
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (r sessionRow) toSession() Session {
+	return Session{
+		ID:        r.ID,
+		UserID:    r.UserID,
+		ExpiresAt: r.ExpiresAt,
+		IPAddress: r.IPAddress.Ptr(),
+		UserAgent: r.UserAgent.Ptr(),
+		CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt,
+	}
+}
+
+//qlx:row
+type sessionWithUserRow struct {
+	ID               SessionID
+	UserID           UserID
+	ExpiresAt        time.Time
+	IPAddress        qt.Null[string]
+	UserAgent        qt.Null[string]
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	UID              UserID
+	Name             string
+	Email            qt.Null[string]
+	EmailVerified    bool
+	Image            qt.Null[string]
+	UCreatedAt       time.Time
+	UUpdatedAt       time.Time
+	TwoFactorEnabled bool
+	PhoneNumber      qt.Null[string]
+}
+
 func (a *Auth) dbInsertSession(ctx context.Context, s *Session, tokenHash string) error {
-	return a.db.QueryRow(ctx, `
-		INSERT INTO auth_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at, updated_at`,
-		s.ID, s.UserID, tokenHash, s.ExpiresAt, s.IPAddress, s.UserAgent,
-	).Scan(&s.CreatedAt, &s.UpdatedAt)
+	t := db.AuthSessions
+	row, err := queryOne[sessionRow](ctx, a.db, a.dialect,
+		q.InsertInto(t).
+			Row(
+				t.UserID.To(s.UserID),
+				t.TokenHash.To(tokenHash),
+				t.ExpiresAt.To(s.ExpiresAt),
+				t.IPAddress.To(qt.FromPtr(s.IPAddress)),
+				t.UserAgent.To(qt.FromPtr(s.UserAgent)),
+			).
+			Returning(t.ID, t.UserID, t.ExpiresAt, t.IPAddress, t.UserAgent, t.CreatedAt, t.UpdatedAt))
+	if err != nil {
+		return err
+	}
+	*s = row.toSession()
+	return nil
 }
 
 func (a *Auth) dbSessionByTokenHash(ctx context.Context, hash string) (*SessionData, error) {
-	var sd SessionData
-	s, u := &sd.Session, &sd.User
-	err := a.db.QueryRow(ctx, `
-		SELECT s.id, s.user_id, s.expires_at, s.ip_address, s.user_agent, s.created_at, s.updated_at,
-		       u.id, u.name, u.email, u.email_verified, u.image, u.created_at, u.updated_at, u.two_factor_enabled, u.phone_number
-		FROM auth_sessions s
-		JOIN auth_users u ON u.id = s.user_id
-		WHERE s.token_hash = $1`, hash,
-	).Scan(&s.ID, &s.UserID, &s.ExpiresAt, &s.IPAddress, &s.UserAgent, &s.CreatedAt, &s.UpdatedAt,
-		&u.ID, &u.Name, &u.Email, &u.EmailVerified, &u.Image, &u.CreatedAt, &u.UpdatedAt, &u.TwoFactorEnabled, &u.PhoneNumber)
+	s := db.AuthSessions.As("s")
+	u := db.AuthUsers.As("u")
+	row, err := queryOne[sessionWithUserRow](ctx, a.db, a.dialect,
+		q.Select(
+			s.ID, s.UserID, s.ExpiresAt, s.IPAddress, s.UserAgent, s.CreatedAt, s.UpdatedAt,
+			u.ID, u.Name, u.Email, u.EmailVerified, u.Image, u.CreatedAt, u.UpdatedAt, u.TwoFactorEnabled, u.PhoneNumber,
+		).
+			From(s).
+			Join(u).On(u.ID.EqX(s.UserID)).
+			Where(s.TokenHash.Eq(hash)))
 	if err != nil {
 		return nil, err
 	}
-	return &sd, nil
+	return &SessionData{
+		Session: Session{
+			ID:        row.ID,
+			UserID:    row.UserID,
+			ExpiresAt: row.ExpiresAt,
+			IPAddress: row.IPAddress.Ptr(),
+			UserAgent: row.UserAgent.Ptr(),
+			CreatedAt: row.CreatedAt,
+			UpdatedAt: row.UpdatedAt,
+		},
+		User: User{
+			ID:               row.UID,
+			Name:             row.Name,
+			Email:            row.Email.Ptr(),
+			EmailVerified:    row.EmailVerified,
+			Image:            row.Image.Ptr(),
+			CreatedAt:        row.UCreatedAt,
+			UpdatedAt:        row.UUpdatedAt,
+			TwoFactorEnabled: row.TwoFactorEnabled,
+			PhoneNumber:      row.PhoneNumber.Ptr(),
+		},
+	}, nil
 }
 
-func (a *Auth) dbTouchSession(ctx context.Context, id string, expiresAt time.Time) error {
-	_, err := a.db.Exec(ctx, `UPDATE auth_sessions SET expires_at = $2, updated_at = now() WHERE id = $1`, id, expiresAt)
+func (a *Auth) dbTouchSession(ctx context.Context, id SessionID, expiresAt time.Time) error {
+	s := db.AuthSessions
+	_, err := a.exec(ctx,
+		q.Update(s).
+			Set(s.ExpiresAt.To(expiresAt), s.UpdatedAt.ToX(pg.Now())).
+			Where(s.ID.Eq(id)))
 	return err
 }
 
 func (a *Auth) dbDeleteSessionByHash(ctx context.Context, hash string) error {
-	_, err := a.db.Exec(ctx, `DELETE FROM auth_sessions WHERE token_hash = $1`, hash)
+	s := db.AuthSessions
+	_, err := a.exec(ctx, q.DeleteFrom(s).Where(s.TokenHash.Eq(hash)))
 	return err
 }
 
-func (a *Auth) dbDeleteSession(ctx context.Context, id, userID string) (int64, error) {
-	tag, err := a.db.Exec(ctx, `DELETE FROM auth_sessions WHERE id = $1 AND user_id = $2`, id, userID)
+func (a *Auth) dbDeleteSession(ctx context.Context, id SessionID, userID UserID) (int64, error) {
+	s := db.AuthSessions
+	tag, err := a.exec(ctx, q.DeleteFrom(s).Where(s.ID.Eq(id), s.UserID.Eq(userID)))
 	if err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
 }
 
-func (a *Auth) dbDeleteOtherSessions(ctx context.Context, userID, keepID string) error {
-	_, err := a.db.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = $1 AND id <> $2`, userID, keepID)
+func (a *Auth) dbDeleteOtherSessions(ctx context.Context, userID UserID, keepID SessionID) error {
+	s := db.AuthSessions
+	_, err := a.exec(ctx, q.DeleteFrom(s).Where(s.UserID.Eq(userID), s.ID.Ne(keepID)))
 	return err
 }
 
-func (a *Auth) dbListSessions(ctx context.Context, userID string) ([]Session, error) {
-	rows, err := a.db.Query(ctx, `
-		SELECT id, user_id, expires_at, ip_address, user_agent, created_at, updated_at
-		FROM auth_sessions
-		WHERE user_id = $1 AND expires_at > now()
-		ORDER BY created_at DESC`, userID)
+func (a *Auth) dbListSessions(ctx context.Context, userID UserID) ([]Session, error) {
+	s := db.AuthSessions
+	rows, err := queryAll[sessionRow](ctx, a.db, a.dialect,
+		q.Select(s.ID, s.UserID, s.ExpiresAt, s.IPAddress, s.UserAgent, s.CreatedAt, s.UpdatedAt).
+			From(s).
+			Where(s.UserID.Eq(userID), s.ExpiresAt.GtX(pg.Now())).
+			OrderBy(s.CreatedAt.Desc()))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	out := []Session{}
-	for rows.Next() {
-		var s Session
-		if err := rows.Scan(&s.ID, &s.UserID, &s.ExpiresAt, &s.IPAddress, &s.UserAgent, &s.CreatedAt, &s.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
+	out := make([]Session, len(rows))
+	for i, r := range rows {
+		out[i] = r.toSession()
 	}
-	return out, rows.Err()
+	return out, nil
 }

@@ -138,7 +138,7 @@ func (a *Auth) deleteUser(ctx context.Context, user User) error {
 
 // DeleteUser supprime un utilisateur sans demander son mot de passe (support, administration, conformité).
 // Hooks.BeforeUserDelete et Hooks.OnUserDeleted s'appliquent comme pour une suppression par l'utilisateur.
-func (a *Auth) DeleteUser(ctx context.Context, userID string) error {
+func (a *Auth) DeleteUser(ctx context.Context, userID UserID) error {
 	user, err := a.dbUserByID(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -221,7 +221,7 @@ func (a *Auth) confirmDeleteAccount(w http.ResponseWriter, ctx context.Context, 
 
 // ExportUserData rassemble ce qu'authgo conserve sur l'utilisateur (voir UserExport) plus, si Hooks.ExportData est
 // défini, les données de ton produit. Aucun secret n'est inclus.
-func (a *Auth) ExportUserData(ctx context.Context, userID string) (UserExport, error) {
+func (a *Auth) ExportUserData(ctx context.Context, userID UserID) (UserExport, error) {
 	user, err := a.dbUserByID(ctx, userID)
 	if err != nil {
 		return UserExport{}, err

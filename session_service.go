@@ -10,10 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (a *Auth) createSession(ctx context.Context, userID string, r *http.Request) (Session, string, error) {
+func (a *Auth) createSession(ctx context.Context, userID UserID, r *http.Request) (Session, string, error) {
 	raw, hash := newToken()
 	s := Session{
-		ID:        randomID(),
 		UserID:    userID,
 		ExpiresAt: time.Now().Add(a.cfg.Session.ExpiresIn),
 		IPAddress: strPtr(a.clientIP(r)),
@@ -29,7 +28,7 @@ func (a *Auth) createSession(ctx context.Context, userID string, r *http.Request
 // renvoyé et AUCUN cookie n'est posé (un client mobile qui garderait le cookie verrait ses
 // requêtes refusées par la protection CSRF). Sinon : cookie HttpOnly. L'ancienne session de
 // la requête est supprimée (anti session-fixation).
-func (a *Auth) startSession(w http.ResponseWriter, r *http.Request, userID string) (*string, error) {
+func (a *Auth) startSession(w http.ResponseWriter, r *http.Request, userID UserID) (*string, error) {
 	if old, _ := a.tokenFromRequest(r); old != "" {
 		_ = a.dbDeleteSessionByHash(r.Context(), hashToken(old))
 	}

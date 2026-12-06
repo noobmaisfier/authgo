@@ -7,7 +7,7 @@ import (
 )
 
 type User struct {
-	ID   string `json:"id"`
+	ID   UserID `json:"id"`
 	Name string `json:"name"`
 	// Email : nil pour un compte créé par téléphone (voir PhoneLogin) tant qu'aucun email n'a été ajouté.
 	Email         *string   `json:"email"`

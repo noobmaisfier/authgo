@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 var e164 = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
@@ -42,7 +43,7 @@ func maskEmail(e string) string {
 }
 
 // reserveSMS applique les plafonds (par utilisateur / heure et par numéro / jour) avant tout envoi.
-func (a *Auth) reserveSMS(ctx context.Context, userID, phone, purpose, ip string) error {
+func (a *Auth) reserveSMS(ctx context.Context, userID qt.Null[UserID], phone, purpose, ip string) error {
 	ok, err := a.dbReserveSMS(ctx, userID, phone, purpose, ip)
 	if err != nil {
 		return err
@@ -85,7 +86,7 @@ func (a *Auth) phoneSendCode(ctx context.Context, user User, rawPhone, rawChanne
 	if err != nil {
 		return err
 	}
-	if err := a.reserveSMS(ctx, user.ID, phone, "verify", ""); err != nil {
+	if err := a.reserveSMS(ctx, qt.Some(user.ID), phone, "verify", ""); err != nil {
 		return err
 	}
 	code, err := randomOTP()

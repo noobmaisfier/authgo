@@ -63,6 +63,7 @@ func newEnv(t *testing.T, mutate func(*Config)) *testEnv {
 	e := &testEnv{t: t, srv: srv, pool: pool, resetCh: make(chan EmailPayload, 10), verifCh: make(chan EmailPayload, 10)}
 	cfg := Config{
 		DB:        pool,
+		IDKey:     []byte("authgo-test-id-key-32-bytes-min!"),
 		BaseURL:   srv.URL,
 		RateLimit: RateLimitConfig{Disabled: true},
 		EmailAndPassword: EmailAndPasswordConfig{

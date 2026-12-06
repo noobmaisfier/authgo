@@ -3,66 +3,135 @@ package authgo
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/authgo/db"
+	q "github.com/noobmaisfier/qlx"
+	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 const phoneMaxAttempts = 5
 
-// dbReserveSMS enregistre un envoi seulement si les plafonds ne sont pas atteints (une seule requête) :
-// par utilisateur et par heure (si l'envoi vise un compte), par numéro et par jour, et par adresse IP et par heure
-// (si ip est renseignée : envois non authentifiés, sans quoi n'importe qui pourrait faire payer des SMS).
-func (a *Auth) dbReserveSMS(ctx context.Context, userID, phone, purpose, ip string) (bool, error) {
-	tag, err := a.db.Exec(ctx, `
-		INSERT INTO auth_sms_log (user_id, phone, purpose, ip)
-		SELECT $1::text, $2::text, $3::text, $6::text
-		WHERE ($1::text IS NULL OR (SELECT count(*) FROM auth_sms_log WHERE user_id = $1 AND created_at > now() - interval '1 hour') < $4)
-		  AND (SELECT count(*) FROM auth_sms_log WHERE phone = $2 AND created_at > now() - interval '1 day') < $5
-		  AND ($6::text IS NULL OR (SELECT count(*) FROM auth_sms_log WHERE ip = $6 AND created_at > now() - interval '1 hour') < $7)`,
-		strPtr(userID), phone, purpose, a.cfg.SMS.MaxPerUserPerHour, a.cfg.SMS.MaxPerPhonePerDay, strPtr(ip), a.cfg.PhoneLogin.MaxPerIPPerHour)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
+//qlx:row
+type phoneVerifyRow struct {
+	TokenHash string
+	Data      qt.Null[string]
+}
+
+// dbReserveSMS enregistre un envoi seulement si les plafonds ne sont pas atteints.
+func (a *Auth) dbReserveSMS(ctx context.Context, userID qt.Null[UserID], phone, purpose, ip string) (bool, error) {
+	s := db.AuthSmsLog
+	now := time.Now()
+	hourAgo := now.Add(-time.Hour)
+	dayAgo := now.Add(-24 * time.Hour)
+
+	var reserved bool
+	err := a.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if !userID.IsNull() {
+			n, err := queryOne[int64](ctx, tx, a.dialect,
+				q.Select(q.CountAll()).From(s).Where(s.UserID.Eq(userID), s.CreatedAt.Gt(hourAgo)))
+			if err != nil {
+				return err
+			}
+			if n >= int64(a.cfg.SMS.MaxPerUserPerHour) {
+				return nil
+			}
+		}
+		nPhone, err := queryOne[int64](ctx, tx, a.dialect,
+			q.Select(q.CountAll()).From(s).Where(s.Phone.Eq(phone), s.CreatedAt.Gt(dayAgo)))
+		if err != nil {
+			return err
+		}
+		if nPhone >= int64(a.cfg.SMS.MaxPerPhonePerDay) {
+			return nil
+		}
+		if ip != "" {
+			nIP, err := queryOne[int64](ctx, tx, a.dialect,
+				q.Select(q.CountAll()).From(s).Where(s.IP.Eq(qt.Some(ip)), s.CreatedAt.Gt(hourAgo)))
+			if err != nil {
+				return err
+			}
+			if nIP >= int64(a.cfg.PhoneLogin.MaxPerIPPerHour) {
+				return nil
+			}
+		}
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.InsertInto(s).Row(
+				s.UserID.To(userID),
+				s.Phone.To(phone),
+				s.Purpose.To(purpose),
+				s.IP.To(qt.FromPtr(strPtr(ip))),
+			)); err != nil {
+			return err
+		}
+		reserved = true
+		return nil
+	})
+	return reserved, err
 }
 
 // dbReplaceVerificationData : comme dbReplaceVerification, avec des données associées (ici le numéro).
-func (a *Auth) dbReplaceVerificationData(ctx context.Context, userID, kind, tokenHash, data string, expiresAt time.Time) error {
-	_, err := a.db.Exec(ctx, `
-		WITH d AS (DELETE FROM auth_verifications WHERE user_id = $2 AND kind = $3)
-		INSERT INTO auth_verifications (id, user_id, kind, token_hash, data, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		randomID(), userID, kind, tokenHash, data, expiresAt)
-	return err
+func (a *Auth) dbReplaceVerificationData(ctx context.Context, userID UserID, kind, tokenHash, data string, expiresAt time.Time) error {
+	v := db.AuthVerifications
+	return a.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.DeleteFrom(v).Where(v.UserID.Eq(userID), v.Kind.Eq(kind))); err != nil {
+			return err
+		}
+		_, err := execStmt(ctx, tx, a.dialect,
+			q.InsertInto(v).Row(
+				v.UserID.To(userID),
+				v.Kind.To(kind),
+				v.TokenHash.To(tokenHash),
+				v.Data.To(qt.Some(data)),
+				v.ExpiresAt.To(expiresAt),
+			))
+		return err
+	})
 }
 
 // dbPhoneVerifyAttempt compte une tentative et renvoie le hash attendu et le numéro en attente.
-// pgx.ErrNoRows : aucune vérification en cours, expirée ou épuisée (5 essais).
-func (a *Auth) dbPhoneVerifyAttempt(ctx context.Context, userID string) (codeHash, phone string, err error) {
-	var data *string
-	err = a.db.QueryRow(ctx, `
-		UPDATE auth_verifications SET attempts = attempts + 1
-		WHERE user_id = $1 AND kind = 'phone_verify' AND expires_at > now() AND attempts < $2
-		RETURNING token_hash, data`, userID, phoneMaxAttempts).Scan(&codeHash, &data)
-	return codeHash, deref(data), err
+func (a *Auth) dbPhoneVerifyAttempt(ctx context.Context, userID UserID) (codeHash, phone string, err error) {
+	v := db.AuthVerifications
+	row, err := queryOne[phoneVerifyRow](ctx, a.db, a.dialect,
+		q.Update(v).
+			Set(v.Attempts.ToX(v.Attempts.Add(1))).
+			Where(v.UserID.Eq(userID), v.Kind.Eq(kindPhoneVerify), v.ExpiresAt.GtX(pg.Now()), v.Attempts.Lt(phoneMaxAttempts)).
+			Returning(v.TokenHash, v.Data))
+	if err != nil {
+		return "", "", err
+	}
+	return row.TokenHash, row.Data.V, nil
 }
 
-func (a *Auth) dbDeleteVerificationKind(ctx context.Context, userID, kind string) error {
-	_, err := a.db.Exec(ctx, `DELETE FROM auth_verifications WHERE user_id = $1 AND kind = $2`, userID, kind)
+func (a *Auth) dbDeleteVerificationKind(ctx context.Context, userID UserID, kind string) error {
+	v := db.AuthVerifications
+	_, err := a.exec(ctx, q.DeleteFrom(v).Where(v.UserID.Eq(userID), v.Kind.Eq(kind)))
 	return err
 }
 
-func (a *Auth) dbSetPhone(ctx context.Context, userID string, phone *string) error {
-	_, err := a.db.Exec(ctx, `UPDATE auth_users SET phone_number = $2, updated_at = now() WHERE id = $1`, userID, phone)
+func (a *Auth) dbSetPhone(ctx context.Context, userID UserID, phone *string) error {
+	u := db.AuthUsers
+	_, err := a.exec(ctx,
+		q.Update(u).
+			Set(u.PhoneNumber.To(qt.FromPtr(phone)), u.UpdatedAt.ToX(pg.Now())).
+			Where(u.ID.Eq(userID)))
 	return err
 }
 
-// dbHasOtherLoginMethod : l'utilisateur peut-il encore se connecter sans son numéro ? (mot de passe, fournisseur,
-// passkey, ou email si la connexion par lien magique est activée.)
-func (a *Auth) dbHasOtherLoginMethod(ctx context.Context, userID string, magicLink bool) (bool, error) {
-	var ok bool
-	err := a.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM auth_accounts WHERE user_id = $1 AND (provider_id <> 'credential' OR password_hash IS NOT NULL))
-		    OR EXISTS (SELECT 1 FROM auth_passkeys WHERE user_id = $1)
-		    OR ($2::boolean AND EXISTS (SELECT 1 FROM auth_users WHERE id = $1 AND email IS NOT NULL))`,
-		userID, magicLink).Scan(&ok)
-	return ok, err
+// dbHasOtherLoginMethod : l'utilisateur peut-il encore se connecter sans son numéro ?
+func (a *Auth) dbHasOtherLoginMethod(ctx context.Context, userID UserID, magicLink bool) (bool, error) {
+	acc := db.AuthAccounts
+	pk := db.AuthPasskeys
+	u := db.AuthUsers
+	return queryOne[bool](ctx, a.db, a.dialect,
+		q.Select(q.Test(q.Or(
+			q.Exists(q.Select(q.Val(1)).From(acc).Where(
+				acc.UserID.Eq(userID),
+				q.Or(acc.ProviderID.Ne("credential"), acc.PasswordHash.IsNotNull()),
+			)),
+			q.Exists(q.Select(q.Val(1)).From(pk).Where(pk.UserID.Eq(userID))),
+			q.If(magicLink, q.Exists(q.Select(q.Val(1)).From(u).Where(u.ID.Eq(userID), u.Email.IsNotNull()))),
+		))))
 }

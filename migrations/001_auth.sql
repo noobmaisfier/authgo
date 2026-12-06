@@ -1,8 +1,7 @@
--- authgo : schéma de base (idempotent). Compatible avec `qlx gen` si tu veux
--- générer des tables typées par-dessus.
+-- authgo : schéma de base (idempotent), généré avec `qlx gen` (ids: string / bigint).
 
 create table if not exists auth_users (
-    id             text primary key,
+    id             bigint generated always as identity primary key,
     name           text not null,
     email          text not null unique check (email = lower(email)),
     email_verified boolean not null default false,
@@ -14,8 +13,8 @@ create table if not exists auth_users (
 -- Un compte = une façon de se connecter (provider_id = 'credential' pour email+mot de passe).
 -- Prêt pour OAuth : provider_id = 'google', account_id = id côté provider, password_hash null.
 create table if not exists auth_accounts (
-    id            text primary key,
-    user_id       text not null references auth_users(id) on delete cascade,
+    id            bigint generated always as identity primary key,
+    user_id       bigint not null references auth_users(id) on delete cascade,
     provider_id   text not null,
     account_id    text not null,
     password_hash text,
@@ -27,8 +26,8 @@ create index if not exists auth_accounts_user_id_idx on auth_accounts(user_id);
 
 -- Seul le hash SHA-256 du token est stocké : une fuite de la base ne donne pas de sessions valides.
 create table if not exists auth_sessions (
-    id         text primary key,
-    user_id    text not null references auth_users(id) on delete cascade,
+    id         bigint generated always as identity primary key,
+    user_id    bigint not null references auth_users(id) on delete cascade,
     token_hash text not null unique,
     expires_at timestamptz not null,
     ip_address text,
@@ -41,8 +40,8 @@ create index if not exists auth_sessions_expires_at_idx on auth_sessions(expires
 
 -- Tokens à usage unique (reset_password, verify_email), stockés hashés.
 create table if not exists auth_verifications (
-    id         text primary key,
-    user_id    text not null references auth_users(id) on delete cascade,
+    id         bigint generated always as identity primary key,
+    user_id    bigint not null references auth_users(id) on delete cascade,
     kind       text not null,
     token_hash text not null unique,
     expires_at timestamptz not null,

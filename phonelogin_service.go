@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 // phoneLoginSend envoie un code de connexion par SMS ou WhatsApp. Réponse identique que le numéro soit connu ou non
@@ -37,7 +38,11 @@ func (a *Auth) phoneLoginSend(ctx context.Context, r *http.Request, req phoneLog
 
 	// Plafonds : par numéro/jour et par IP/heure (l'envoi ne demande aucune authentification : c'est la cible
 	// classique du « SMS pumping »), et par utilisateur/heure si le compte existe.
-	if err := a.reserveSMS(ctx, user.ID, phone, "login", a.clientIP(r)); err != nil {
+	var uid qt.Null[UserID]
+	if exists {
+		uid = qt.Some(user.ID)
+	}
+	if err := a.reserveSMS(ctx, uid, phone, "login", a.clientIP(r)); err != nil {
 		return err
 	}
 	code, err := randomOTP()
@@ -100,7 +105,7 @@ func (a *Auth) phoneLoginVerify(ctx context.Context, req phoneLoginVerifyRequest
 	if err := a.beforeUserCreate(ctx, UserDraft{Phone: phone, Name: name, Method: "phone"}); err != nil {
 		return User{}, false, err
 	}
-	user, err = a.dbInsertPhoneUser(ctx, randomID(), name, phone)
+	user, err = a.dbInsertPhoneUser(ctx, name, phone)
 	if isUniqueViolation(err) { // créé entre-temps : on s'y connecte
 		user, err = a.dbUserByPhone(ctx, phone)
 		return user, false, err

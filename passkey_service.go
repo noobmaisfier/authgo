@@ -12,6 +12,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 const (
@@ -45,7 +46,7 @@ func (a *Auth) loadWAUser(ctx context.Context, u User) (*waUser, error) {
 	if err != nil {
 		return nil, err
 	}
-	wu := &waUser{id: []byte(u.ID), name: firstNonEmpty(deref(u.Email), deref(u.PhoneNumber), u.Name), display: u.Name}
+	wu := &waUser{id: []byte(u.ID.String()), name: firstNonEmpty(deref(u.Email), deref(u.PhoneNumber), u.Name), display: u.Name}
 	for _, r := range rows {
 		var c webauthn.Credential
 		if err := json.Unmarshal(r.Credential, &c); err != nil {
@@ -93,10 +94,10 @@ func (a *Auth) passkeyRegisterBegin(ctx context.Context, user User, name string)
 	if err != nil {
 		return passkeyBeginResponse{}, err
 	}
-	return a.storeWAChallenge(ctx, challengeKindPasskeyRegister, user.ID, name, session, creation)
+	return a.storeWAChallenge(ctx, challengeKindPasskeyRegister, qt.Some(user.ID), name, session, creation)
 }
 
-func (a *Auth) storeWAChallenge(ctx context.Context, kind, userID, name string, session *webauthn.SessionData, options any) (passkeyBeginResponse, error) {
+func (a *Auth) storeWAChallenge(ctx context.Context, kind string, userID qt.Null[UserID], name string, session *webauthn.SessionData, options any) (passkeyBeginResponse, error) {
 	raw, err := json.Marshal(session)
 	if err != nil {
 		return passkeyBeginResponse{}, err
@@ -108,17 +109,17 @@ func (a *Auth) storeWAChallenge(ctx context.Context, kind, userID, name string, 
 	return passkeyBeginResponse{ChallengeID: id, Options: options}, nil
 }
 
-func (a *Auth) loadWASession(ctx context.Context, challengeID, kind string) (webauthn.SessionData, string, string, error) {
+func (a *Auth) loadWASession(ctx context.Context, challengeID, kind string) (webauthn.SessionData, qt.Null[UserID], string, error) {
 	var session webauthn.SessionData
 	raw, userID, name, err := a.dbConsumeWAChallenge(ctx, hashToken(challengeID), kind)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return session, "", "", ErrPasskeyChallengeExpired
+		return session, qt.None[UserID](), "", ErrPasskeyChallengeExpired
 	}
 	if err != nil {
-		return session, "", "", err
+		return session, qt.None[UserID](), "", err
 	}
 	if err := json.Unmarshal(raw, &session); err != nil {
-		return session, "", "", err
+		return session, qt.None[UserID](), "", err
 	}
 	return session, userID, name, nil
 }
@@ -128,7 +129,7 @@ func (a *Auth) passkeyRegisterFinish(ctx context.Context, user User, req passkey
 	if err != nil {
 		return Passkey{}, err
 	}
-	if userID != user.ID { // le défi appartient à un autre utilisateur
+	if userID.IsNull() || userID.V != user.ID { // le défi appartient à un autre utilisateur
 		return Passkey{}, ErrPasskeyChallengeExpired
 	}
 	parsed, err := protocol.ParseCredentialCreationResponseBytes(req.Credential)
@@ -149,8 +150,8 @@ func (a *Auth) passkeyRegisterFinish(ctx context.Context, user User, req passkey
 	if err != nil {
 		return Passkey{}, err
 	}
-	id := randomID()
-	if err := a.dbInsertPasskey(ctx, id, user.ID, name, cred.ID, raw); err != nil {
+	id, err := a.dbInsertPasskey(ctx, user.ID, name, cred.ID, raw)
+	if err != nil {
 		if isUniqueViolation(err) {
 			return Passkey{}, ErrInvalidPasskeyResponse // credential déjà enregistré
 		}
@@ -164,7 +165,7 @@ func (a *Auth) passkeyLoginBegin(ctx context.Context) (passkeyBeginResponse, err
 	if err != nil {
 		return passkeyBeginResponse{}, err
 	}
-	return a.storeWAChallenge(ctx, challengeKindPasskeyLogin, "", "", session, assertion)
+	return a.storeWAChallenge(ctx, challengeKindPasskeyLogin, qt.None[UserID](), "", session, assertion)
 }
 
 // passkeyLoginFinish vérifie l'assertion (signature, origine, rpId, challenge, compteur) et renvoie l'utilisateur.
@@ -185,7 +186,7 @@ func (a *Auth) passkeyLoginFinish(ctx context.Context, req passkeyFinishRequest)
 		if err != nil {
 			return nil, err
 		}
-		if string(userHandle) != userID { // le user handle de l'authenticator doit correspondre au propriétaire
+		if string(userHandle) != userID.String() { // le user handle de l'authenticator doit correspondre au propriétaire
 			return nil, errors.New("user handle incohérent")
 		}
 		if owner, err = a.dbUserByID(ctx, userID); err != nil {

@@ -19,6 +19,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/noobmaisfier/authgo/db"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 // fakeIdP simule un fournisseur OpenID Connect (jwks, token, userinfo).
@@ -488,7 +491,7 @@ func TestOAuthLinkAndUnlinkAccounts(t *testing.T) {
 	}
 
 	// délier : possible tant qu'il reste une autre méthode ; jamais la dernière
-	var idpID, credID string
+	var idpID, credID AccountID
 	for _, a := range accounts {
 		if a.ProviderID == "fakeidp" {
 			idpID = a.ID
@@ -496,9 +499,9 @@ func TestOAuthLinkAndUnlinkAccounts(t *testing.T) {
 			credID = a.ID
 		}
 	}
-	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": idpID})
-	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": credID})
-	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": "inconnu"})
+	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": idpID.String()})
+	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": credID.String()})
+	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": qt.IDOf[db.AuthAccountsIDSpace](999999).String()})
 }
 
 func TestOAuthWebFlowTwoFactorRedirect(t *testing.T) {
@@ -632,7 +635,7 @@ func tokenEnv(t *testing.T, store bool) (*testEnv, *fakeIdP) {
 	return e, idp
 }
 
-func webLogin(t *testing.T, e *testEnv, idp *fakeIdP) (userID, authURL string) {
+func webLogin(t *testing.T, e *testEnv, idp *fakeIdP) (userID UserID, authURL string) {
 	t.Helper()
 	c := e.newClient()
 	u := startWebFlow(t, e, idp, c, map[string]string{"provider": "fakeidp", "callbackURL": "https://app.example.com/dash"})
@@ -712,7 +715,7 @@ func TestOAuthStoreTokensAndRefresh(t *testing.T) {
 	}
 
 	// cas limites
-	if _, err := e.auth.OAuthAccessToken(t.Context(), "inconnu", "fakeidp"); !errors.As(err, &ae) || ae.Code != "OAUTH_TOKEN_UNAVAILABLE" {
+	if _, err := e.auth.OAuthAccessToken(t.Context(), qt.IDOf[db.AuthUsersIDSpace](999999), "fakeidp"); !errors.As(err, &ae) || ae.Code != "OAUTH_TOKEN_UNAVAILABLE" {
 		t.Fatalf("utilisateur sans compte : %v", err)
 	}
 	if _, err := e.auth.OAuthAccessToken(t.Context(), userID, "nope"); !errors.As(err, &ae) || ae.Code != "OAUTH_PROVIDER_NOT_FOUND" {

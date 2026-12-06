@@ -71,7 +71,7 @@ func (a *Auth) signUp(ctx context.Context, req signUpRequest) (User, error) {
 		return User{}, err
 	}
 
-	user, err := a.dbInsertUserWithPassword(ctx, randomID(), name, email, randomID(), hash)
+	user, err := a.dbInsertUserWithPassword(ctx, name, email, hash)
 	if isUniqueViolation(err) {
 		return User{}, ErrUserAlreadyExists
 	}

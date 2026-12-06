@@ -2,8 +2,8 @@
 -- credential contient le credential WebAuthn sérialisé (clé publique, compteur, drapeaux) :
 -- aucune donnée secrète, la clé privée ne quitte jamais l'appareil de l'utilisateur.
 create table if not exists auth_passkeys (
-    id            text primary key,
-    user_id       text not null references auth_users(id) on delete cascade,
+    id            bigint generated always as identity primary key,
+    user_id       bigint not null references auth_users(id) on delete cascade,
     name          text not null,
     credential_id bytea not null unique,
     credential    jsonb not null,
@@ -16,7 +16,7 @@ create index if not exists auth_passkeys_user_id_idx on auth_passkeys(user_id);
 create table if not exists auth_webauthn_challenges (
     id_hash    text primary key,
     kind       text not null,
-    user_id    text references auth_users(id) on delete cascade,
+    user_id    bigint references auth_users(id) on delete cascade,
     session    jsonb not null,
     name       text,
     expires_at timestamptz not null

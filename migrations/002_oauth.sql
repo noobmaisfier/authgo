@@ -7,7 +7,7 @@ create table if not exists auth_oauth_states (
     callback_url          text,
     error_callback_url    text,
     new_user_callback_url text,
-    link_user_id          text references auth_users(id) on delete cascade,
+    link_user_id          bigint references auth_users(id) on delete cascade,
     expires_at            timestamptz not null,
     created_at            timestamptz not null default now()
 );

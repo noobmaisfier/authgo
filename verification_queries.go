@@ -3,6 +3,12 @@ package authgo
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/authgo/db"
+	q "github.com/noobmaisfier/qlx"
+	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 const (
@@ -18,56 +24,95 @@ const (
 )
 
 // dbReplaceVerification invalide les anciens tokens du même type et en crée un nouveau.
-func (a *Auth) dbReplaceVerification(ctx context.Context, userID, kind, tokenHash string, expiresAt time.Time) error {
-	_, err := a.db.Exec(ctx, `
-		WITH d AS (DELETE FROM auth_verifications WHERE user_id = $2 AND kind = $3)
-		INSERT INTO auth_verifications (id, user_id, kind, token_hash, expires_at)
-		VALUES ($1, $2, $3, $4, $5)`,
-		randomID(), userID, kind, tokenHash, expiresAt)
-	return err
+func (a *Auth) dbReplaceVerification(ctx context.Context, userID UserID, kind, tokenHash string, expiresAt time.Time) error {
+	v := db.AuthVerifications
+	return a.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.DeleteFrom(v).Where(v.UserID.Eq(userID), v.Kind.Eq(kind))); err != nil {
+			return err
+		}
+		_, err := execStmt(ctx, tx, a.dialect,
+			q.InsertInto(v).Row(
+				v.UserID.To(userID),
+				v.Kind.To(kind),
+				v.TokenHash.To(tokenHash),
+				v.ExpiresAt.To(expiresAt),
+			))
+		return err
+	})
 }
 
-// dbConsumeResetPassword, en une seule requête atomique : consomme le token, définit le mot de passe et révoque
-// toutes les sessions. Le lien prouve que l'utilisateur possède l'email : l'email devient vérifié, et le compte
-// « mot de passe » est créé s'il n'existe pas (compte créé par OAuth, téléphone ou lien magique, ou dont le mot de
-// passe a été retiré parce que l'email n'avait jamais été vérifié). pgx.ErrNoRows si le token est invalide/expiré.
-func (a *Auth) dbConsumeResetPassword(ctx context.Context, tokenHash, newPasswordHash string) (string, error) {
-	var userID string
-	err := a.db.QueryRow(ctx, `
-		WITH t AS (
-			DELETE FROM auth_verifications
-			WHERE token_hash = $1 AND kind = 'reset_password' AND expires_at > now()
-			RETURNING user_id
-		), u AS (
-			UPDATE auth_users SET email_verified = true, updated_at = now()
-			WHERE id IN (SELECT user_id FROM t)
-		), a AS (
-			INSERT INTO auth_accounts (id, user_id, provider_id, account_id, password_hash)
-			SELECT $3::text, user_id, 'credential', user_id, $2::text FROM t
-			ON CONFLICT (provider_id, account_id)
-			DO UPDATE SET password_hash = EXCLUDED.password_hash, updated_at = now()
-			RETURNING user_id
-		), s AS (
-			DELETE FROM auth_sessions WHERE user_id IN (SELECT user_id FROM a)
-		), td AS (
-			DELETE FROM auth_verifications
-			WHERE kind = 'trusted_device' AND user_id IN (SELECT user_id FROM a)
-		)
-		SELECT user_id FROM a`, tokenHash, newPasswordHash, randomID()).Scan(&userID)
+// dbConsumeResetPassword consomme le token, définit le mot de passe et révoque toutes les sessions.
+func (a *Auth) dbConsumeResetPassword(ctx context.Context, tokenHash, newPasswordHash string) (UserID, error) {
+	v := db.AuthVerifications
+	u := db.AuthUsers
+	acc := db.AuthAccounts
+	s := db.AuthSessions
+	var userID UserID
+	err := a.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		uid, err := queryOne[UserID](ctx, tx, a.dialect,
+			q.DeleteFrom(v).
+				Where(v.TokenHash.Eq(tokenHash), v.Kind.Eq(kindResetPassword), v.ExpiresAt.GtX(pg.Now())).
+				Returning(v.UserID))
+		if err != nil {
+			return err
+		}
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.Update(u).
+				Set(u.EmailVerified.To(true), u.UpdatedAt.ToX(pg.Now())).
+				Where(u.ID.Eq(uid))); err != nil {
+			return err
+		}
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.InsertInto(acc).
+				Row(
+					acc.UserID.To(uid),
+					acc.ProviderID.To("credential"),
+					acc.AccountID.To(uid.String()),
+					acc.PasswordHash.To(qt.Some(newPasswordHash)),
+				).
+				OnConflict(acc.ProviderID, acc.AccountID).
+				DoUpdate(
+					acc.PasswordHash.ToX(acc.PasswordHash.Excluded()),
+					acc.UpdatedAt.ToX(pg.Now()),
+				)); err != nil {
+			return err
+		}
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.DeleteFrom(s).Where(s.UserID.Eq(uid))); err != nil {
+			return err
+		}
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.DeleteFrom(v).Where(v.Kind.Eq(kindTrustedDevice), v.UserID.Eq(uid))); err != nil {
+			return err
+		}
+		userID = uid
+		return nil
+	})
 	return userID, err
 }
 
 // dbConsumeVerifyEmail consomme le token et marque l'email comme vérifié.
-func (a *Auth) dbConsumeVerifyEmail(ctx context.Context, tokenHash string) (string, error) {
-	var userID string
-	err := a.db.QueryRow(ctx, `
-		WITH t AS (
-			DELETE FROM auth_verifications
-			WHERE token_hash = $1 AND kind = 'verify_email' AND expires_at > now()
-			RETURNING user_id
-		)
-		UPDATE auth_users SET email_verified = true, updated_at = now()
-		WHERE id IN (SELECT user_id FROM t)
-		RETURNING id`, tokenHash).Scan(&userID)
+func (a *Auth) dbConsumeVerifyEmail(ctx context.Context, tokenHash string) (UserID, error) {
+	v := db.AuthVerifications
+	u := db.AuthUsers
+	var userID UserID
+	err := a.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		uid, err := queryOne[UserID](ctx, tx, a.dialect,
+			q.DeleteFrom(v).
+				Where(v.TokenHash.Eq(tokenHash), v.Kind.Eq(kindVerifyEmail), v.ExpiresAt.GtX(pg.Now())).
+				Returning(v.UserID))
+		if err != nil {
+			return err
+		}
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.Update(u).
+				Set(u.EmailVerified.To(true), u.UpdatedAt.ToX(pg.Now())).
+				Where(u.ID.Eq(uid))); err != nil {
+			return err
+		}
+		userID = uid
+		return nil
+	})
 	return userID, err
 }

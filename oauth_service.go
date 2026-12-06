@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 const oauthStateTTL = 10 * time.Minute
@@ -24,7 +25,7 @@ func (a *Auth) oauthRedirectURI(providerID string) string {
 
 // oauthStart prépare un flux : stocke le state + code_verifier, pose le cookie qui lie le
 // flux à ce navigateur (anti login-CSRF) et renvoie l'URL d'autorisation du fournisseur.
-func (a *Auth) oauthStart(w http.ResponseWriter, r *http.Request, req oauthStartRequest, linkUserID string) (string, error) {
+func (a *Auth) oauthStart(w http.ResponseWriter, r *http.Request, req oauthStartRequest, linkUserID qt.Null[UserID]) (string, error) {
 	p, ok := a.oauth[req.Provider]
 	if !ok {
 		return "", ErrOAuthProviderNotFound
@@ -177,7 +178,7 @@ func (a *Auth) oauthExchange(ctx context.Context, p OAuthProvider, code, verifie
 
 // oauthResolved : résultat d'un retour fournisseur, avant l'ouverture de session.
 type oauthResolved struct {
-	UserID string
+	UserID UserID
 	IsNew  bool
 	Linked bool // flux de liaison : aucun nouvel utilisateur, aucune session à ouvrir
 }
@@ -225,12 +226,12 @@ func (a *Auth) oauthResolve(ctx context.Context, p OAuthProvider, st oauthState,
 		return oauthResolved{}, ErrOAuthProfileFailed
 	}
 
-	if st.LinkUserID != "" {
-		if err := a.oauthLink(ctx, st.LinkUserID, p.ID, profile.ID); err != nil {
+	if !st.LinkUserID.IsNull() {
+		if err := a.oauthLink(ctx, st.LinkUserID.V, p.ID, profile.ID); err != nil {
 			return oauthResolved{}, err
 		}
 		a.storeOAuthTokens(ctx, p, profile.ID, tokens)
-		return oauthResolved{UserID: st.LinkUserID, Linked: true}, nil
+		return oauthResolved{UserID: st.LinkUserID.V, Linked: true}, nil
 	}
 	userID, isNew, err := a.oauthSignIn(ctx, p.ID, profile)
 	if err != nil {
@@ -269,7 +270,7 @@ func (a *Auth) oauthFinish(w http.ResponseWriter, r *http.Request, st oauthState
 	return target, nil
 }
 
-func (a *Auth) oauthLink(ctx context.Context, userID, providerID, accountID string) error {
+func (a *Auth) oauthLink(ctx context.Context, userID UserID, providerID, accountID string) error {
 	owner, err := a.dbAccountUser(ctx, providerID, accountID)
 	if err == nil {
 		if owner == userID {
@@ -280,44 +281,44 @@ func (a *Auth) oauthLink(ctx context.Context, userID, providerID, accountID stri
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	return a.dbInsertAccount(ctx, randomID(), userID, providerID, accountID)
+	return a.dbInsertAccount(ctx, userID, providerID, accountID)
 }
 
 // oauthSignIn trouve ou crée l'utilisateur correspondant au profil.
 //  1. compte fournisseur déjà lié → connexion ;
 //  2. email déjà connu → liaison, uniquement si le fournisseur garantit l'email ;
 //  3. sinon → création du compte.
-func (a *Auth) oauthSignIn(ctx context.Context, providerID string, p OAuthProfile) (userID string, isNew bool, err error) {
+func (a *Auth) oauthSignIn(ctx context.Context, providerID string, p OAuthProfile) (userID UserID, isNew bool, err error) {
 	id, err := a.dbAccountUser(ctx, providerID, p.ID)
 	if err == nil {
 		return id, false, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", false, err
+		return UserID{}, false, err
 	}
 
 	email, err := normalizeEmail(p.Email)
 	if err != nil {
-		return "", false, ErrOAuthEmailRequired
+		return UserID{}, false, ErrOAuthEmailRequired
 	}
 
 	existing, err := a.dbUserByEmail(ctx, email)
 	if err == nil {
 		if !p.EmailVerified {
-			return "", false, ErrAccountNotLinked
+			return UserID{}, false, ErrAccountNotLinked
 		}
 		if !existing.EmailVerified {
 			if err := a.dbNeutralizeUnverified(ctx, existing.ID); err != nil {
-				return "", false, err
+				return UserID{}, false, err
 			}
 		}
-		if err := a.dbInsertAccount(ctx, randomID(), existing.ID, providerID, p.ID); err != nil {
-			return "", false, err
+		if err := a.dbInsertAccount(ctx, existing.ID, providerID, p.ID); err != nil {
+			return UserID{}, false, err
 		}
 		return existing.ID, false, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", false, err
+		return UserID{}, false, err
 	}
 
 	name := truncateRunes(strings.TrimSpace(p.Name), 100)
@@ -325,18 +326,18 @@ func (a *Auth) oauthSignIn(ctx context.Context, providerID string, p OAuthProfil
 		name = email[:strings.Index(email, "@")]
 	}
 	if err := a.beforeUserCreate(ctx, UserDraft{Email: email, Name: name, Method: "oauth:" + providerID}); err != nil {
-		return "", false, err
+		return UserID{}, false, err
 	}
 	var image *string
 	if len(p.Image) <= 2048 {
 		image = strPtr(p.Image)
 	}
-	user, err := a.dbInsertOAuthUser(ctx, randomID(), name, email, p.EmailVerified, image, randomID(), providerID, p.ID)
+	user, err := a.dbInsertOAuthUser(ctx, name, email, p.EmailVerified, image, providerID, p.ID)
 	if isUniqueViolation(err) {
-		return "", false, ErrUserAlreadyExists
+		return UserID{}, false, ErrUserAlreadyExists
 	}
 	if err != nil {
-		return "", false, err
+		return UserID{}, false, err
 	}
 	if h := a.cfg.Hooks.OnUserCreated; h != nil {
 		if err := h(ctx, user); err != nil {
@@ -409,7 +410,7 @@ func (t storedTokens) fresh() bool {
 //
 // Erreur OAUTH_TOKEN_UNAVAILABLE : aucun token, expiré sans refresh token, ou accès révoqué chez le
 // fournisseur (l'utilisateur doit se reconnecter).
-func (a *Auth) OAuthAccessToken(ctx context.Context, userID, providerID string) (OAuthToken, error) {
+func (a *Auth) OAuthAccessToken(ctx context.Context, userID UserID, providerID string) (OAuthToken, error) {
 	p, ok := a.oauth[providerID]
 	if !ok {
 		return OAuthToken{}, ErrOAuthProviderNotFound
@@ -463,7 +464,7 @@ func (a *Auth) decryptToken(providerID string, t storedTokens) (OAuthToken, erro
 // refreshUnderLease : le bail est détenu. On relit l'état (un autre appelant a pu finir entre-temps), puis on
 // rafraîchit. Une fois l'appel au fournisseur lancé, le nouveau refresh token existe peut-être déjà chez lui :
 // on va donc jusqu'au bout et on l'enregistre même si le contexte de l'appelant est annulé.
-func (a *Auth) refreshUnderLease(ctx context.Context, p OAuthProvider, userID, accountID string) (OAuthToken, error) {
+func (a *Auth) refreshUnderLease(ctx context.Context, p OAuthProvider, userID UserID, accountID string) (OAuthToken, error) {
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	release := func() {
@@ -567,7 +568,7 @@ func (a *Auth) revokeStored(ctx context.Context, providerID string, t storedToke
 // RevokeOAuthAccess révoque chez le fournisseur l'accès donné à ton application (ex. « déconnecter Google
 // Merchant ») et efface les tokens stockés ; le compte reste lié pour la connexion. Renvoie false s'il n'y avait
 // rien à révoquer. En cas d'échec chez le fournisseur, les tokens sont conservés pour pouvoir réessayer.
-func (a *Auth) RevokeOAuthAccess(ctx context.Context, userID, providerID string) (bool, error) {
+func (a *Auth) RevokeOAuthAccess(ctx context.Context, userID UserID, providerID string) (bool, error) {
 	if _, ok := a.oauth[providerID]; !ok {
 		return false, ErrOAuthProviderNotFound
 	}

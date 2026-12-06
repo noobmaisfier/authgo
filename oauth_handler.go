@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 // POST /sign-in/oauth {provider, callbackURL?, errorCallbackURL?, newUserCallbackURL?}
@@ -19,7 +20,7 @@ func (a *Auth) handleOAuthSignIn(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	u, err := a.oauthStart(w, r, req, "")
+	u, err := a.oauthStart(w, r, req, qt.None[UserID]())
 	if err != nil {
 		return err
 	}
@@ -37,7 +38,7 @@ func (a *Auth) handleOAuthLink(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	u, err := a.oauthStart(w, r, req, sd.User.ID)
+	u, err := a.oauthStart(w, r, req, qt.Some(sd.User.ID))
 	if err != nil {
 		return err
 	}

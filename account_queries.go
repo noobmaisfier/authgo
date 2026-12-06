@@ -3,41 +3,88 @@ package authgo
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/authgo/db"
+	q "github.com/noobmaisfier/qlx"
+	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
-func (a *Auth) dbEmailTaken(ctx context.Context, email, exceptUserID string) (bool, error) {
-	var taken bool
-	err := a.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_users WHERE email = $1 AND id <> $2)`, email, exceptUserID).Scan(&taken)
-	return taken, err
+//qlx:row
+type verificationDataRow struct {
+	UserID UserID
+	Data   qt.Null[string]
+}
+
+//qlx:row
+type accountTokensRow struct {
+	ProviderID string
+	AccountID  string
+	AccessEnc  qt.Null[string]
+	RefreshEnc qt.Null[string]
+	ExpiresAt  qt.Null[time.Time]
+	Scope      qt.Null[string]
+}
+
+//qlx:row
+type messageLogRow struct {
+	Purpose string
+	SentAt  time.Time
+}
+
+func (a *Auth) dbEmailTaken(ctx context.Context, email string, exceptUserID UserID) (bool, error) {
+	u := db.AuthUsers
+	return queryOne[bool](ctx, a.db, a.dialect,
+		q.Select(q.Test(q.Exists(
+			q.Select(q.Val(1)).From(u).Where(u.Email.Eq(qt.Some(email)), u.ID.Ne(exceptUserID)),
+		))))
 }
 
 // dbConsumeVerificationData : usage unique, avec les données associées. pgx.ErrNoRows si invalide ou expiré.
-func (a *Auth) dbConsumeVerificationData(ctx context.Context, tokenHash, kind string) (userID, data string, err error) {
-	var d *string
-	err = a.db.QueryRow(ctx, `
-		DELETE FROM auth_verifications
-		WHERE token_hash = $1 AND kind = $2 AND expires_at > now()
-		RETURNING user_id, data`, tokenHash, kind).Scan(&userID, &d)
-	return userID, deref(d), err
+func (a *Auth) dbConsumeVerificationData(ctx context.Context, tokenHash, kind string) (userID UserID, data string, err error) {
+	v := db.AuthVerifications
+	row, err := queryOne[verificationDataRow](ctx, a.db, a.dialect,
+		q.DeleteFrom(v).
+			Where(v.TokenHash.Eq(tokenHash), v.Kind.Eq(kind), v.ExpiresAt.GtX(pg.Now())).
+			Returning(v.UserID, v.Data))
+	if err != nil {
+		return UserID{}, "", err
+	}
+	return row.UserID, row.Data.V, nil
 }
 
-// dbApplyEmailChange adopte le nouvel email (vérifié) et renvoie l'ancien (nil s'il n'y en avait pas), en une seule
-// requête. Elle supprime aussi les liens de reset et de vérification en attente : ils partaient vers l'ancienne
-// adresse et ne doivent plus pouvoir servir. Violation d'unicité si l'email a été pris entre-temps.
-func (a *Auth) dbApplyEmailChange(ctx context.Context, userID, newEmail string) (*string, error) {
+// dbApplyEmailChange adopte le nouvel email (vérifié) et renvoie l'ancien (nil s'il n'y en avait pas).
+func (a *Auth) dbApplyEmailChange(ctx context.Context, userID UserID, newEmail string) (*string, error) {
+	u := db.AuthUsers
+	v := db.AuthVerifications
 	var old *string
-	err := a.db.QueryRow(ctx, `
-		WITH old AS (SELECT email FROM auth_users WHERE id = $1 FOR UPDATE),
-		     d AS (DELETE FROM auth_verifications WHERE user_id = $1 AND kind IN ('reset_password', 'verify_email'))
-		UPDATE auth_users u SET email = $2, email_verified = true, updated_at = now()
-		FROM old WHERE u.id = $1
-		RETURNING old.email`, userID, newEmail).Scan(&old)
+	err := a.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		prev, err := queryOne[qt.Null[string]](ctx, tx, a.dialect,
+			q.Select(u.Email).From(u).Where(u.ID.Eq(userID)).ForUpdate())
+		if err != nil {
+			return err
+		}
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.DeleteFrom(v).Where(v.UserID.Eq(userID), v.Kind.In(kindResetPassword, kindVerifyEmail))); err != nil {
+			return err
+		}
+		if _, err := execStmt(ctx, tx, a.dialect,
+			q.Update(u).
+				Set(u.Email.To(qt.Some(newEmail)), u.EmailVerified.To(true), u.UpdatedAt.ToX(pg.Now())).
+				Where(u.ID.Eq(userID))); err != nil {
+			return err
+		}
+		old = prev.Ptr()
+		return nil
+	})
 	return old, err
 }
 
 // dbDeleteUser supprime l'utilisateur ; les sessions, comptes, passkeys, secrets 2FA, jetons... partent en cascade.
-func (a *Auth) dbDeleteUser(ctx context.Context, userID string) (int64, error) {
-	tag, err := a.db.Exec(ctx, `DELETE FROM auth_users WHERE id = $1`, userID)
+func (a *Auth) dbDeleteUser(ctx context.Context, userID UserID) (int64, error) {
+	u := db.AuthUsers
+	tag, err := a.exec(ctx, q.DeleteFrom(u).Where(u.ID.Eq(userID)))
 	if err != nil {
 		return 0, err
 	}
@@ -50,51 +97,65 @@ type accountTokens struct {
 }
 
 // dbAccountsWithTokens : les comptes fournisseurs de l'utilisateur pour lesquels des tokens sont stockés.
-func (a *Auth) dbAccountsWithTokens(ctx context.Context, userID string) ([]accountTokens, error) {
-	rows, err := a.db.Query(ctx, `
-		SELECT provider_id, account_id, access_token_enc, refresh_token_enc, access_token_expires_at, scope
-		FROM auth_accounts
-		WHERE user_id = $1 AND (access_token_enc IS NOT NULL OR refresh_token_enc IS NOT NULL)`, userID)
+func (a *Auth) dbAccountsWithTokens(ctx context.Context, userID UserID) ([]accountTokens, error) {
+	acc := db.AuthAccounts
+	rows, err := queryAll[accountTokensRow](ctx, a.db, a.dialect,
+		q.Select(acc.ProviderID, acc.AccountID, acc.AccessTokenEnc, acc.RefreshTokenEnc, acc.AccessTokenExpiresAt, acc.Scope).
+			From(acc).
+			Where(acc.UserID.Eq(userID), q.Or(acc.AccessTokenEnc.IsNotNull(), acc.RefreshTokenEnc.IsNotNull())))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []accountTokens
-	for rows.Next() {
-		var r accountTokens
-		var scope *string
-		if err := rows.Scan(&r.ProviderID, &r.Tokens.AccountID, &r.Tokens.AccessEnc, &r.Tokens.RefreshEnc, &r.Tokens.ExpiresAt, &scope); err != nil {
-			return nil, err
+	out := make([]accountTokens, len(rows))
+	for i, r := range rows {
+		out[i] = accountTokens{
+			ProviderID: r.ProviderID,
+			Tokens: storedTokens{
+				AccountID:  r.AccountID,
+				AccessEnc:  r.AccessEnc.Ptr(),
+				RefreshEnc: r.RefreshEnc.Ptr(),
+				ExpiresAt:  r.ExpiresAt.Ptr(),
+				Scope:      r.Scope.V,
+			},
 		}
-		r.Tokens.Scope = deref(scope)
-		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
-func (a *Auth) dbTwoFactorStats(ctx context.Context, userID string) (backupCodes, trustedDevices int, err error) {
-	err = a.db.QueryRow(ctx, `
-		SELECT COALESCE((SELECT cardinality(backup_codes_hash) FROM auth_two_factor WHERE user_id = $1), 0),
-		       (SELECT count(*) FROM auth_verifications WHERE user_id = $1 AND kind = 'trusted_device' AND expires_at > now())`,
-		userID).Scan(&backupCodes, &trustedDevices)
-	return
+func (a *Auth) dbTwoFactorStats(ctx context.Context, userID UserID) (backupCodes, trustedDevices int, err error) {
+	tf := db.AuthTwoFactor
+	v := db.AuthVerifications
+	bcOpt, err := queryMaybe[int32](ctx, a.db, a.dialect,
+		q.Select(tf.BackupCodesHash.Cardinality()).From(tf).Where(tf.UserID.Eq(userID)))
+	if err != nil {
+		return 0, 0, err
+	}
+	td, err := queryOne[int64](ctx, a.db, a.dialect,
+		q.Select(q.CountAll()).From(v).Where(
+			v.UserID.Eq(userID),
+			v.Kind.Eq(kindTrustedDevice),
+			v.ExpiresAt.GtX(pg.Now()),
+		))
+	if err != nil {
+		return 0, 0, err
+	}
+	return int(bcOpt.V), int(td), nil
 }
 
-func (a *Auth) dbMessageLog(ctx context.Context, userID string) ([]ExportedMessage, error) {
-	rows, err := a.db.Query(ctx, `SELECT purpose, created_at FROM auth_sms_log WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200`, userID)
+func (a *Auth) dbMessageLog(ctx context.Context, userID UserID) ([]ExportedMessage, error) {
+	s := db.AuthSmsLog
+	rows, err := queryAll[messageLogRow](ctx, a.db, a.dialect,
+		q.Select(s.Purpose, s.CreatedAt).
+			From(s).
+			Where(s.UserID.Eq(qt.Some(userID))).
+			OrderBy(s.CreatedAt.Desc()).
+			Limit(200))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []ExportedMessage{}
-	for rows.Next() {
-		var m ExportedMessage
-		var at time.Time
-		if err := rows.Scan(&m.Purpose, &at); err != nil {
-			return nil, err
-		}
-		m.SentAt = at
-		out = append(out, m)
+	out := make([]ExportedMessage, len(rows))
+	for i, r := range rows {
+		out[i] = ExportedMessage{Purpose: r.Purpose, SentAt: r.SentAt}
 	}
-	return out, rows.Err()
+	return out, nil
 }

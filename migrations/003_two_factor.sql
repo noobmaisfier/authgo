@@ -6,7 +6,7 @@ alter table auth_verifications add column if not exists attempts integer not nul
 -- Les codes de secours sont stockés hashés (SHA-256) et consommés un par un.
 -- last_step empêche de rejouer un code TOTP déjà utilisé.
 create table if not exists auth_two_factor (
-    user_id           text primary key references auth_users(id) on delete cascade,
+    user_id           bigint primary key references auth_users(id) on delete cascade,
     secret_enc        text not null,
     backup_codes_hash text[] not null default '{}',
     last_step         bigint not null default 0,

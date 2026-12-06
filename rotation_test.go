@@ -2,6 +2,7 @@ package authgo
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -166,9 +167,9 @@ func TestRotateMigratesLegacyFormat(t *testing.T) {
 	user := e.signUp(c, "a@example.com", pw)
 	// un secret écrit avant l'introduction du trousseau : pas de préfixe d'identifiant de clé
 	secret := []byte("12345678901234567890")
-	legacy, _ := encryptSecret(keyA, user.ID, secret)
-	e.pool.Exec(t.Context(), `INSERT INTO auth_two_factor (user_id, secret_enc) VALUES ($1, $2)`, user.ID, legacy)
-	e.pool.Exec(t.Context(), `UPDATE auth_users SET two_factor_enabled = true WHERE id = $1`, user.ID)
+	legacy, _ := encryptSecret(keyA, strconv.FormatInt(user.ID.Int64(), 10), secret)
+	e.pool.Exec(t.Context(), `INSERT INTO auth_two_factor (user_id, secret_enc) VALUES ($1, $2)`, user.ID.Int64(), legacy)
+	e.pool.Exec(t.Context(), `UPDATE auth_users SET two_factor_enabled = true WHERE id = $1`, user.ID.Int64())
 	if p := secretPrefixes(t, e); p["legacy"] != 1 {
 		t.Fatalf("format sans préfixe attendu : %v", p)
 	}
@@ -220,8 +221,13 @@ func TestRotateWithManyRowsUsesPages(t *testing.T) {
 	enc := func(uid string) string { s, _ := encryptSecretForTest(keyA, uid); return s }
 	for i := 0; i < 450; i++ {
 		uid := "u" + strings.Repeat("0", 4-len(itoa(i))) + itoa(i)
-		e.pool.Exec(t.Context(), `INSERT INTO auth_users (id, name, email) VALUES ($1, 'x', $2)`, uid, uid+"@example.com")
-		e.pool.Exec(t.Context(), `INSERT INTO auth_two_factor (user_id, secret_enc) VALUES ($1, $2)`, uid, enc(uid))
+		var id int64
+		if err := e.pool.QueryRow(t.Context(), `INSERT INTO auth_users (name, email) VALUES ('x', $1) RETURNING id`, uid+"@example.com").Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.pool.Exec(t.Context(), `INSERT INTO auth_two_factor (user_id, secret_enc) VALUES ($1, $2)`, id, enc(strconv.FormatInt(id, 10))); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e2 := twoFactorEnvWithKeys(t, e, keyB, keyA)
 	rep, err := e2.auth.RotateEncryptionKeys(t.Context())

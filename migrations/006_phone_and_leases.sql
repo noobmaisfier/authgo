@@ -7,7 +7,7 @@ create unique index if not exists auth_users_phone_number_idx on auth_users(phon
 -- Journal des envois : sert à plafonner les SMS (coût, abus type « SMS pumping »).
 create table if not exists auth_sms_log (
     id         bigserial primary key,
-    user_id    text not null references auth_users(id) on delete cascade,
+    user_id    bigint not null references auth_users(id) on delete cascade,
     phone      text not null,
     purpose    text not null,
     created_at timestamptz not null default now()

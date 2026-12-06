@@ -1,29 +1,101 @@
 package authgo
 
-import "context"
+import (
+	"context"
+	"time"
 
-const userCols = `id, name, email, email_verified, image, created_at, updated_at, two_factor_enabled, phone_number`
+	"github.com/noobmaisfier/authgo/db"
+	q "github.com/noobmaisfier/qlx"
+	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/qt"
+)
 
-func scanUser(row scanner) (User, error) {
-	var u User
-	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.EmailVerified, &u.Image, &u.CreatedAt, &u.UpdatedAt, &u.TwoFactorEnabled, &u.PhoneNumber)
-	return u, err
+//qlx:row
+type userRow struct {
+	ID               UserID
+	Name             string
+	Email            qt.Null[string]
+	EmailVerified    bool
+	Image            qt.Null[string]
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	TwoFactorEnabled bool
+	PhoneNumber      qt.Null[string]
+}
+
+func (r userRow) toUser() User {
+	return User{
+		ID:               r.ID,
+		Name:             r.Name,
+		Email:            r.Email.Ptr(),
+		EmailVerified:    r.EmailVerified,
+		Image:            r.Image.Ptr(),
+		CreatedAt:        r.CreatedAt,
+		UpdatedAt:        r.UpdatedAt,
+		TwoFactorEnabled: r.TwoFactorEnabled,
+		PhoneNumber:      r.PhoneNumber.Ptr(),
+	}
+}
+
+func userSelectCols(u db.AuthUsersT) []q.Selectable {
+	return []q.Selectable{
+		u.ID, u.Name, u.Email, u.EmailVerified, u.Image,
+		u.CreatedAt, u.UpdatedAt, u.TwoFactorEnabled, u.PhoneNumber,
+	}
+}
+
+func userReturningCols(u db.AuthUsersT) []q.ReturningItem {
+	return []q.ReturningItem{
+		u.ID, u.Name, u.Email, u.EmailVerified, u.Image,
+		u.CreatedAt, u.UpdatedAt, u.TwoFactorEnabled, u.PhoneNumber,
+	}
 }
 
 func (a *Auth) dbUserByEmail(ctx context.Context, email string) (User, error) {
-	return scanUser(a.db.QueryRow(ctx, `SELECT `+userCols+` FROM auth_users WHERE email = $1`, email))
+	u := db.AuthUsers
+	row, err := queryOne[userRow](ctx, a.db, a.dialect,
+		q.Select(userSelectCols(u)...).From(u).Where(u.Email.Eq(qt.Some(email))))
+	if err != nil {
+		return User{}, err
+	}
+	return row.toUser(), nil
 }
 
-func (a *Auth) dbUserByID(ctx context.Context, id string) (User, error) {
-	return scanUser(a.db.QueryRow(ctx, `SELECT `+userCols+` FROM auth_users WHERE id = $1`, id))
+func (a *Auth) dbUserByID(ctx context.Context, id UserID) (User, error) {
+	u := db.AuthUsers
+	row, err := queryOne[userRow](ctx, a.db, a.dialect,
+		q.Select(userSelectCols(u)...).From(u).Where(u.ID.Eq(id)))
+	if err != nil {
+		return User{}, err
+	}
+	return row.toUser(), nil
 }
 
-func (a *Auth) dbUpdateUser(ctx context.Context, id string, name, image *string) (User, error) {
-	return scanUser(a.db.QueryRow(ctx, `
-		UPDATE auth_users
-		SET name  = COALESCE($2::text, name),
-		    image = CASE WHEN $3::text IS NULL THEN image ELSE NULLIF($3::text, '') END,
-		    updated_at = now()
-		WHERE id = $1
-		RETURNING `+userCols, id, name, image))
+func (a *Auth) dbUpdateUser(ctx context.Context, id UserID, name, image *string) (User, error) {
+	u := db.AuthUsers
+	var nameOpt qt.Opt[string]
+	if name != nil {
+		nameOpt = qt.Of(*name)
+	}
+	var imageOpt qt.Opt[qt.Null[string]]
+	if image != nil {
+		if *image == "" {
+			imageOpt = qt.Of(qt.None[string]())
+		} else {
+			imageOpt = qt.Of(qt.Some(*image))
+		}
+	}
+	row, err := queryOne[userRow](ctx, a.db, a.dialect,
+		q.Update(u).
+			Set(
+				u.Name.ToIf(nameOpt),
+				u.Image.ToIf(imageOpt),
+				u.UpdatedAt.ToX(pg.Now()),
+			).
+			Where(u.ID.Eq(id)).
+			Returning(userReturningCols(u)...))
+	if err != nil {
+		return User{}, err
+	}
+	return row.toUser(), nil
 }

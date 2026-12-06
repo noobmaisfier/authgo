@@ -226,7 +226,7 @@ func TestMagicLinkWithTwoFactor(t *testing.T) {
 
 func TestMagicLinkCountsAsLoginMethod(t *testing.T) {
 	idp := newFakeIdP(t)
-	setup := func(magic bool) (*testEnv, *tclient, string) {
+	setup := func(magic bool) (*testEnv, *tclient, AccountID) {
 		e := newEnv(t, func(c *Config) {
 			c.OAuth = OAuthConfig{Providers: []OAuthProvider{idp.provider()}}
 			if magic {
@@ -241,9 +241,9 @@ func TestMagicLinkCountsAsLoginMethod(t *testing.T) {
 	}
 	// compte créé par un fournisseur, avec un email : sans lien magique, c'est sa seule méthode ; avec, il peut la retirer
 	_, cl, id := setup(false)
-	cl.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": id})
+	cl.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": id.String()})
 	_, cl2, id2 := setup(true)
-	cl2.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": id2})
+	cl2.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": id2.String()})
 }
 
 func TestMagicLinkRemovesPasswordOfNeverVerifiedAccount(t *testing.T) {

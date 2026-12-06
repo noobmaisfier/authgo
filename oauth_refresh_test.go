@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-func expireTokens(t *testing.T, e *testEnv, userID string) {
+func expireTokens(t *testing.T, e *testEnv, userID UserID) {
 	t.Helper()
-	e.pool.Exec(t.Context(), `UPDATE auth_accounts SET access_token_expires_at = now() - interval '1 hour' WHERE user_id = $1`, userID)
+	e.pool.Exec(t.Context(), `UPDATE auth_accounts SET access_token_expires_at = now() - interval '1 hour' WHERE user_id = $1`, userID.Int64())
 }
 
 type tokenResult struct {
@@ -107,7 +107,7 @@ func TestRefreshLeaseOfCrashedInstanceExpires(t *testing.T) {
 	userID, _ := webLogin(t, e, idp)
 	expireTokens(t, e, userID)
 	// une instance a pris le bail puis est morte : le bail court encore 1 s
-	e.pool.Exec(t.Context(), `UPDATE auth_accounts SET refresh_lock_until = now() + interval '1 second' WHERE user_id = $1`, userID)
+	e.pool.Exec(t.Context(), `UPDATE auth_accounts SET refresh_lock_until = now() + interval '1 second' WHERE user_id = $1`, userID.Int64())
 
 	start := time.Now()
 	tok, err := e.auth.OAuthAccessToken(t.Context(), userID, "fakeidp")
@@ -178,7 +178,7 @@ func TestWaitingCallerHonorsItsContext(t *testing.T) {
 	e, idp := tokenEnv(t, true)
 	userID, _ := webLogin(t, e, idp)
 	expireTokens(t, e, userID)
-	e.pool.Exec(t.Context(), `UPDATE auth_accounts SET refresh_lock_until = now() + interval '1 minute' WHERE user_id = $1`, userID)
+	e.pool.Exec(t.Context(), `UPDATE auth_accounts SET refresh_lock_until = now() + interval '1 minute' WHERE user_id = $1`, userID.Int64())
 
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()

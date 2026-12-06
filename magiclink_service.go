@@ -102,7 +102,7 @@ func (a *Auth) magicLinkVerify(ctx context.Context, token string) (user User, is
 	if err := a.beforeUserCreate(ctx, UserDraft{Email: email, Name: display, Method: "magic-link"}); err != nil {
 		return User{}, false, err
 	}
-	user, err = a.dbInsertVerifiedEmailUser(ctx, randomID(), display, email)
+	user, err = a.dbInsertVerifiedEmailUser(ctx, display, email)
 	if isUniqueViolation(err) { // créé entre-temps (autre clic, autre méthode) : on s'y connecte
 		user, err = a.dbUserByEmail(ctx, email)
 		return user, false, err

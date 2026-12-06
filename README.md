@@ -16,7 +16,7 @@ Authentification pour backends Go (`net/http` + PostgreSQL/pgx) avec un client T
 
 ## Installation
 
-Nécessite Go 1.26+ (dépendances : pgx, golang.org/x/crypto, go-webauthn, golang-jwt).
+Nécessite Go 1.27+ (dépendances : pgx, qlx, golang.org/x/crypto, go-webauthn, golang-jwt).
 
 ```bash
 go get github.com/noobmaisfier/authgo   # adapte le chemin de module dans go.mod
@@ -28,6 +28,7 @@ go mod tidy
 ```go
 auth, err := authgo.New(authgo.Config{
     DB:             pool,                                  // *pgxpool.Pool
+    IDKey:          idKey,                                 // >= 16 octets pour les IDs opaques (ou qt.SetIDKey)
     BaseURL:        "https://api.monsaas.com",
     TrustedOrigins: []string{"https://app.monsaas.com"},   // front : CORS + CSRF + redirections
     EmailAndPassword: authgo.EmailAndPasswordConfig{
@@ -290,7 +291,7 @@ Account: authgo.AccountConfig{
 Hooks: authgo.Hooks{
     BeforeUserDelete: func(ctx context.Context, u authgo.User) error { /* refuser : commandes en cours... */ return nil },
     OnUserDeleted:    func(ctx context.Context, u authgo.User) error { /* supprimer/anonymiser les données de TON produit */ return nil },
-    ExportData:       func(ctx context.Context, userID string) (map[string]any, error) { /* ajoutées sous "app" */ return nil, nil },
+    ExportData:       func(ctx context.Context, userID authgo.UserID) (map[string]any, error) { /* ajoutées sous "app" */ return nil, nil },
 },
 ```
 
@@ -365,6 +366,7 @@ Hooks: authgo.Hooks{
 
 ## Sécurité intégrée
 
+- **Identifiants opaques (`qt.ID`)** : clés primaires et étrangères `bigint` en base, sérialisées en chaînes base58 de 11 caractères en JSON et URLs via `Config.IDKey` (pas d'énumération d'IDs).
 - **Mots de passe** : argon2id (paramètres OWASP), comparaison en temps constant, faux hash si l'email n'existe pas.
 - **Sessions** : token aléatoire 256 bits, **seul son hash SHA-256 est en base** ; cookie HttpOnly, SameSite=Lax, Secure en https ; prolongation glissante ; ancienne session supprimée à la connexion. En mode bearer, aucun cookie n'est posé.
 - **CSRF / CORS** : les requêtes non-GET doivent venir d'une origine de confiance (ou n'avoir aucun cookie de session). Redirections (`callbackURL`, `redirectTo`) limitées aux origines de confiance.

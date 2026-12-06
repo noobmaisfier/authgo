@@ -4,8 +4,8 @@ import "time"
 
 // Session n'expose jamais le token (seul son hash est en base).
 type Session struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"userId"`
+	ID        SessionID `json:"id"`
+	UserID    UserID    `json:"userId"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	IPAddress *string   `json:"ipAddress"`
 	UserAgent *string   `json:"userAgent"`
@@ -20,5 +20,5 @@ type SessionData struct {
 }
 
 type revokeSessionRequest struct {
-	ID string `json:"id"`
+	ID SessionID `json:"id"`
 }

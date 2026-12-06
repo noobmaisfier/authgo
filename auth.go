@@ -11,11 +11,15 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/noobmaisfier/authgo/db"
+	q "github.com/noobmaisfier/qlx"
+	"github.com/noobmaisfier/qlx/pg"
 )
 
 type Auth struct {
 	cfg        Config
 	db         DB
+	dialect    q.Dialect
 	log        *slog.Logger
 	limiter    *limiter
 	trusted    map[string]struct{}
@@ -52,6 +56,7 @@ func New(cfg Config) (*Auth, error) {
 	a := &Auth{
 		cfg:        cfg,
 		db:         cfg.DB,
+		dialect:    q.Dialect{Version: q.PG18},
 		log:        cfg.Logger,
 		limiter:    newLimiter(cfg.RateLimit),
 		trusted:    map[string]struct{}{},
@@ -200,25 +205,25 @@ func (a *Auth) routes(mux *http.ServeMux) {
 
 // Cleanup supprime les sessions et tokens expirés.
 func (a *Auth) Cleanup(ctx context.Context) error {
-	if _, err := a.db.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at < now()`); err != nil {
+	if _, err := a.exec(ctx, q.DeleteFrom(db.AuthSessions).Where(db.AuthSessions.ExpiresAt.LtX(pg.Now()))); err != nil {
 		return err
 	}
-	if _, err := a.db.Exec(ctx, `DELETE FROM auth_verifications WHERE expires_at < now()`); err != nil {
+	if _, err := a.exec(ctx, q.DeleteFrom(db.AuthVerifications).Where(db.AuthVerifications.ExpiresAt.LtX(pg.Now()))); err != nil {
 		return err
 	}
-	if _, err := a.db.Exec(ctx, `DELETE FROM auth_oauth_states WHERE expires_at < now()`); err != nil {
+	if _, err := a.exec(ctx, q.DeleteFrom(db.AuthOauthStates).Where(db.AuthOauthStates.ExpiresAt.LtX(pg.Now()))); err != nil {
 		return err
 	}
-	if _, err := a.db.Exec(ctx, `DELETE FROM auth_webauthn_challenges WHERE expires_at < now()`); err != nil {
+	if _, err := a.exec(ctx, q.DeleteFrom(db.AuthWebauthnChallenges).Where(db.AuthWebauthnChallenges.ExpiresAt.LtX(pg.Now()))); err != nil {
 		return err
 	}
-	if _, err := a.db.Exec(ctx, `DELETE FROM auth_phone_codes WHERE expires_at < now()`); err != nil {
+	if _, err := a.exec(ctx, q.DeleteFrom(db.AuthPhoneCodes).Where(db.AuthPhoneCodes.ExpiresAt.LtX(pg.Now()))); err != nil {
 		return err
 	}
-	if _, err := a.db.Exec(ctx, `DELETE FROM auth_magic_links WHERE expires_at < now()`); err != nil {
+	if _, err := a.exec(ctx, q.DeleteFrom(db.AuthMagicLinks).Where(db.AuthMagicLinks.ExpiresAt.LtX(pg.Now()))); err != nil {
 		return err
 	}
-	_, err := a.db.Exec(ctx, `DELETE FROM auth_sms_log WHERE created_at < now() - interval '2 days'`)
+	_, err := a.exec(ctx, q.DeleteFrom(db.AuthSmsLog).Where(db.AuthSmsLog.CreatedAt.Lt(time.Now().Add(-48*time.Hour))))
 	return err
 }
 

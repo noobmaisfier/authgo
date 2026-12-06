@@ -29,13 +29,14 @@ func TestPhoneLoginCreatesAccountWithoutEmail(t *testing.T) {
 	c.wantCode("INVALID_PHONE", "POST", "/sign-in/phone/send-code", map[string]string{"phone": "771234567"})
 	c.wantStatus(200, "POST", "/sign-in/phone/send-code", map[string]string{"phone": awaPhone})
 	m := recv(t, box.ch)
-	if m.Phone != awaPhoneE164 || m.Purpose != "login" || m.Channel != "sms" || !m.NewUser || m.User.ID != "" || len(m.Code) != 6 || m.ExpiresIn != 5*time.Minute {
+	if m.Phone != awaPhoneE164 || m.Purpose != "login" || m.Channel != "sms" || !m.NewUser || !m.User.ID.IsZero() || len(m.Code) != 6 || m.ExpiresIn != 5*time.Minute {
 		t.Fatalf("SMS : %+v", m)
 	}
 	// le code est stocké hashé, l'envoi journalisé sans utilisateur mais avec l'IP
 	var h string
 	e.pool.QueryRow(t.Context(), `SELECT code_hash FROM auth_phone_codes WHERE phone = $1`, awaPhoneE164).Scan(&h)
-	var logUser, logIP *string
+	var logUser *int64
+	var logIP *string
 	e.pool.QueryRow(t.Context(), `SELECT user_id, ip FROM auth_sms_log WHERE purpose = 'login'`).Scan(&logUser, &logIP)
 	if h != hashToken(m.Code) || logUser != nil || logIP == nil {
 		t.Fatalf("code hashé : %v, journal : user=%v ip=%v", h == hashToken(m.Code), logUser, logIP)
@@ -355,10 +356,10 @@ func TestPhoneIsLoginMethodForGuards(t *testing.T) {
 	// compte avec mot de passe + numéro : le mot de passe peut être délié (le numéro reste une méthode)
 	var accounts []Account
 	c.call("GET", "/list-accounts", nil, &accounts)
-	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": accounts[0].ID})
+	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": accounts[0].ID.String()})
 	// et le numéro, désormais seule méthode, est protégé
 	c.wantCode("LAST_LOGIN_METHOD", "POST", "/phone/remove", map[string]string{})
-	if rowCount(t, e, `SELECT count(*) FROM auth_users WHERE id = $1 AND phone_number IS NOT NULL`, user.ID) != 1 {
+	if rowCount(t, e, `SELECT count(*) FROM auth_users WHERE id = $1 AND phone_number IS NOT NULL`, user.ID.Int64()) != 1 {
 		t.Fatal("le numéro doit rester")
 	}
 }

@@ -9,6 +9,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/noobmaisfier/authgo/db"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 func (f *fakeIdP) revokeHandler(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +33,7 @@ func (f *fakeIdP) revokeHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // linkedUser : un utilisateur avec mot de passe qui lie le fournisseur (tokens stockés si StoreTokens).
-func linkedUser(t *testing.T, e *testEnv, idp *fakeIdP) (c *tclient, userID, accountID string) {
+func linkedUser(t *testing.T, e *testEnv, idp *fakeIdP) (c *tclient, userID UserID, accountID AccountID) {
 	t.Helper()
 	c = e.newClient()
 	user := e.signUp(c, "me@example.com", pw)
@@ -50,7 +53,7 @@ func linkedUser(t *testing.T, e *testEnv, idp *fakeIdP) (c *tclient, userID, acc
 			accountID = a.ID
 		}
 	}
-	if accountID == "" {
+	if accountID.IsZero() {
 		t.Fatal("compte fournisseur introuvable")
 	}
 	return c, user.ID, accountID
@@ -61,7 +64,7 @@ func TestUnlinkRevokesAtProvider(t *testing.T) {
 	c, _, accountID := linkedUser(t, e, idp)
 
 	var res unlinkAccountResponse
-	if st := c.call("POST", "/unlink-account", map[string]string{"id": accountID}, &res); st != 200 || !res.Status || !res.Revoked {
+	if st := c.call("POST", "/unlink-account", map[string]string{"id": accountID.String()}, &res); st != 200 || !res.Status || !res.Revoked {
 		t.Fatalf("unlink : %d %+v", st, res)
 	}
 	if idp.revokeCalls != 1 {
@@ -85,7 +88,7 @@ func TestUnlinkRevokesAccessTokenWhenNoRefreshToken(t *testing.T) {
 	idp.mu.Unlock()
 	c, _, accountID := linkedUser(t, e, idp)
 	var res unlinkAccountResponse
-	c.call("POST", "/unlink-account", map[string]string{"id": accountID}, &res)
+	c.call("POST", "/unlink-account", map[string]string{"id": accountID.String()}, &res)
 	if !res.Revoked || idp.lastRevoke.Get("token") != "at-123" || idp.lastRevoke.Get("token_type_hint") != "access_token" {
 		t.Fatalf("révocation du token d'accès attendue : %+v %v", res, idp.lastRevoke)
 	}
@@ -98,7 +101,7 @@ func TestUnlinkSucceedsEvenIfProviderRevocationFails(t *testing.T) {
 	idp.mu.Unlock()
 	c, _, accountID := linkedUser(t, e, idp)
 	var res unlinkAccountResponse
-	if st := c.call("POST", "/unlink-account", map[string]string{"id": accountID}, &res); st != 200 || !res.Status || res.Revoked {
+	if st := c.call("POST", "/unlink-account", map[string]string{"id": accountID.String()}, &res); st != 200 || !res.Status || res.Revoked {
 		t.Fatalf("le déliement doit réussir, revoked=false : %d %+v", st, res)
 	}
 	var n int
@@ -116,7 +119,7 @@ func TestUnlinkTreatsInvalidTokenAsRevoked(t *testing.T) {
 	idp.mu.Unlock()
 	c, _, accountID := linkedUser(t, e, idp)
 	var res unlinkAccountResponse
-	c.call("POST", "/unlink-account", map[string]string{"id": accountID}, &res)
+	c.call("POST", "/unlink-account", map[string]string{"id": accountID.String()}, &res)
 	if !res.Revoked {
 		t.Fatalf("un token déjà invalide compte comme révoqué : %+v", res)
 	}
@@ -126,7 +129,7 @@ func TestUnlinkWithoutStoredTokensDoesNotCallProvider(t *testing.T) {
 	e, idp := tokenEnv(t, false) // StoreTokens désactivé
 	c, _, accountID := linkedUser(t, e, idp)
 	var res unlinkAccountResponse
-	c.call("POST", "/unlink-account", map[string]string{"id": accountID}, &res)
+	c.call("POST", "/unlink-account", map[string]string{"id": accountID.String()}, &res)
 	if !res.Status || res.Revoked || idp.revokeCalls != 0 {
 		t.Fatalf("aucun appel attendu sans tokens : %+v appels=%d", res, idp.revokeCalls)
 	}
@@ -140,7 +143,7 @@ func TestUnlinkWithoutStoredTokensDoesNotCallProvider(t *testing.T) {
 		}
 	}
 	// (il reste le seul compte : non délieable) mais la route répond proprement
-	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": cred.ID})
+	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": cred.ID.String()})
 }
 
 func TestRevokeOAuthAccessKeepsAccountLinked(t *testing.T) {
@@ -177,7 +180,7 @@ func TestRevokeOAuthAccessKeepsAccountLinked(t *testing.T) {
 	if revoked, err := e.auth.RevokeOAuthAccess(t.Context(), userID, "fakeidp"); err != nil || revoked {
 		t.Fatalf("2e appel : %v %v", revoked, err)
 	}
-	if revoked, err := e.auth.RevokeOAuthAccess(t.Context(), "inconnu", "fakeidp"); err != nil || revoked {
+	if revoked, err := e.auth.RevokeOAuthAccess(t.Context(), qt.IDOf[db.AuthUsersIDSpace](999999), "fakeidp"); err != nil || revoked {
 		t.Fatalf("utilisateur sans compte : %v %v", revoked, err)
 	}
 	if _, err := e.auth.RevokeOAuthAccess(t.Context(), userID, "nope"); err == nil {

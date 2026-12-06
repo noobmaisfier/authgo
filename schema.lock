@@ -1,0 +1,1253 @@
+{
+  "server_version_num": 180007,
+  "schemas": [
+    "public"
+  ],
+  "tables": [
+    {
+      "schema": "public",
+      "name": "auth_accounts",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "a",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "user_id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "provider_id",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "account_id",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "password_hash",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 6,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 7,
+          "name": "updated_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 8,
+          "name": "access_token_enc",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 9,
+          "name": "refresh_token_enc",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 10,
+          "name": "access_token_expires_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 11,
+          "name": "scope",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 12,
+          "name": "refresh_lock_until",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "constraints": [
+        {
+          "name": "auth_accounts_pkey",
+          "type": "p",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "auth_accounts_provider_id_account_id_key",
+          "type": "u",
+          "columns": [
+            "provider_id",
+            "account_id"
+          ]
+        },
+        {
+          "name": "auth_accounts_user_id_fkey",
+          "type": "f",
+          "columns": [
+            "user_id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "auth_users",
+          "ref_columns": [
+            "id"
+          ]
+        }
+      ],
+      "fingerprint": "265293d5da0025d5a7eb1ea7f33e9101"
+    },
+    {
+      "schema": "public",
+      "name": "auth_magic_links",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "token_hash",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "email",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "name",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "expires_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "token_hash"
+      ],
+      "constraints": [
+        {
+          "name": "auth_magic_links_pkey",
+          "type": "p",
+          "columns": [
+            "token_hash"
+          ]
+        }
+      ],
+      "fingerprint": "da37ee5fd95d6a23de0c293fa45cbed2"
+    },
+    {
+      "schema": "public",
+      "name": "auth_oauth_states",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "state_hash",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "provider",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "code_verifier",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "callback_url",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "error_callback_url",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 6,
+          "name": "new_user_callback_url",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 7,
+          "name": "link_user_id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 8,
+          "name": "expires_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 9,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "state_hash"
+      ],
+      "constraints": [
+        {
+          "name": "auth_oauth_states_link_user_id_fkey",
+          "type": "f",
+          "columns": [
+            "link_user_id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "auth_users",
+          "ref_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "auth_oauth_states_pkey",
+          "type": "p",
+          "columns": [
+            "state_hash"
+          ]
+        }
+      ],
+      "fingerprint": "d620fc7fb1e15dacb2ed4eaca245a306"
+    },
+    {
+      "schema": "public",
+      "name": "auth_passkeys",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "a",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "user_id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "name",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "credential_id",
+          "type_oid": 17,
+          "type_name": "bytea",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "credential",
+          "type_oid": 3802,
+          "type_name": "jsonb",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 6,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 7,
+          "name": "last_used_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "constraints": [
+        {
+          "name": "auth_passkeys_credential_id_key",
+          "type": "u",
+          "columns": [
+            "credential_id"
+          ]
+        },
+        {
+          "name": "auth_passkeys_pkey",
+          "type": "p",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "auth_passkeys_user_id_fkey",
+          "type": "f",
+          "columns": [
+            "user_id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "auth_users",
+          "ref_columns": [
+            "id"
+          ]
+        }
+      ],
+      "fingerprint": "e5d3e67e0fa5935d136b790e37a8994f"
+    },
+    {
+      "schema": "public",
+      "name": "auth_phone_codes",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "phone",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "code_hash",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "attempts",
+          "type_oid": 23,
+          "type_name": "integer",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "expires_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "phone"
+      ],
+      "constraints": [
+        {
+          "name": "auth_phone_codes_pkey",
+          "type": "p",
+          "columns": [
+            "phone"
+          ]
+        }
+      ],
+      "fingerprint": "fbd8bddbe4fcae944bec040b86534a3c"
+    },
+    {
+      "schema": "public",
+      "name": "auth_sessions",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "a",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "user_id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "token_hash",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "expires_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "ip_address",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 6,
+          "name": "user_agent",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 7,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 8,
+          "name": "updated_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "constraints": [
+        {
+          "name": "auth_sessions_pkey",
+          "type": "p",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "auth_sessions_token_hash_key",
+          "type": "u",
+          "columns": [
+            "token_hash"
+          ]
+        },
+        {
+          "name": "auth_sessions_user_id_fkey",
+          "type": "f",
+          "columns": [
+            "user_id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "auth_users",
+          "ref_columns": [
+            "id"
+          ]
+        }
+      ],
+      "fingerprint": "f2ffc4fcafed4ea8a604ebc272033dba"
+    },
+    {
+      "schema": "public",
+      "name": "auth_sms_log",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "user_id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "phone",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "purpose",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 6,
+          "name": "ip",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "constraints": [
+        {
+          "name": "auth_sms_log_pkey",
+          "type": "p",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "auth_sms_log_user_id_fkey",
+          "type": "f",
+          "columns": [
+            "user_id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "auth_users",
+          "ref_columns": [
+            "id"
+          ]
+        }
+      ],
+      "fingerprint": "05e27464ad3c5baef2b4faf5aadb1ec9"
+    },
+    {
+      "schema": "public",
+      "name": "auth_two_factor",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "user_id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "secret_enc",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "backup_codes_hash",
+          "type_oid": 1009,
+          "type_name": "text[]",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "last_step",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "user_id"
+      ],
+      "constraints": [
+        {
+          "name": "auth_two_factor_pkey",
+          "type": "p",
+          "columns": [
+            "user_id"
+          ]
+        },
+        {
+          "name": "auth_two_factor_user_id_fkey",
+          "type": "f",
+          "columns": [
+            "user_id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "auth_users",
+          "ref_columns": [
+            "id"
+          ]
+        }
+      ],
+      "fingerprint": "496d1ffa660d849f2aebf9de5cfd5f86"
+    },
+    {
+      "schema": "public",
+      "name": "auth_users",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "a",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "name",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "email",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "email_verified",
+          "type_oid": 16,
+          "type_name": "boolean",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "image",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 6,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 7,
+          "name": "updated_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 8,
+          "name": "two_factor_enabled",
+          "type_oid": 16,
+          "type_name": "boolean",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 9,
+          "name": "phone_number",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "constraints": [
+        {
+          "name": "auth_users_email_key",
+          "type": "u",
+          "columns": [
+            "email"
+          ]
+        },
+        {
+          "name": "auth_users_pkey",
+          "type": "p",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "fingerprint": "9c4d402cccbc1af7e5470dec56217161"
+    },
+    {
+      "schema": "public",
+      "name": "auth_verifications",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "a",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "user_id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "kind",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "token_hash",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "expires_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 6,
+          "name": "created_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 7,
+          "name": "attempts",
+          "type_oid": 23,
+          "type_name": "integer",
+          "not_null": true,
+          "has_default": true,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 8,
+          "name": "data",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "constraints": [
+        {
+          "name": "auth_verifications_pkey",
+          "type": "p",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "auth_verifications_token_hash_key",
+          "type": "u",
+          "columns": [
+            "token_hash"
+          ]
+        },
+        {
+          "name": "auth_verifications_user_id_fkey",
+          "type": "f",
+          "columns": [
+            "user_id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "auth_users",
+          "ref_columns": [
+            "id"
+          ]
+        }
+      ],
+      "fingerprint": "1ab7a03f89b89f9fbdd1b12463c96f20"
+    },
+    {
+      "schema": "public",
+      "name": "auth_webauthn_challenges",
+      "kind": "r",
+      "columns": [
+        {
+          "num": 1,
+          "name": "id_hash",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 2,
+          "name": "kind",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 3,
+          "name": "user_id",
+          "type_oid": 20,
+          "type_name": "bigint",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 4,
+          "name": "session",
+          "type_oid": 3802,
+          "type_name": "jsonb",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 5,
+          "name": "name",
+          "type_oid": 25,
+          "type_name": "text",
+          "not_null": false,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        },
+        {
+          "num": 6,
+          "name": "expires_at",
+          "type_oid": 1184,
+          "type_name": "timestamp with time zone",
+          "not_null": true,
+          "has_default": false,
+          "identity": "",
+          "generated": ""
+        }
+      ],
+      "primary_key": [
+        "id_hash"
+      ],
+      "constraints": [
+        {
+          "name": "auth_webauthn_challenges_pkey",
+          "type": "p",
+          "columns": [
+            "id_hash"
+          ]
+        },
+        {
+          "name": "auth_webauthn_challenges_user_id_fkey",
+          "type": "f",
+          "columns": [
+            "user_id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "auth_users",
+          "ref_columns": [
+            "id"
+          ]
+        }
+      ],
+      "fingerprint": "dc85f1ce09a43191277871c5fdcfabdf"
+    }
+  ],
+  "types": [
+    {
+      "oid": 16,
+      "schema": "pg_catalog",
+      "name": "bool",
+      "kind": "b",
+      "category": "B",
+      "elem": 0,
+      "base": 0,
+      "range_subtype": 0,
+      "multi_of": 0
+    },
+    {
+      "oid": 17,
+      "schema": "pg_catalog",
+      "name": "bytea",
+      "kind": "b",
+      "category": "U",
+      "elem": 0,
+      "base": 0,
+      "range_subtype": 0,
+      "multi_of": 0
+    },
+    {
+      "oid": 20,
+      "schema": "pg_catalog",
+      "name": "int8",
+      "kind": "b",
+      "category": "N",
+      "elem": 0,
+      "base": 0,
+      "range_subtype": 0,
+      "multi_of": 0
+    },
+    {
+      "oid": 23,
+      "schema": "pg_catalog",
+      "name": "int4",
+      "kind": "b",
+      "category": "N",
+      "elem": 0,
+      "base": 0,
+      "range_subtype": 0,
+      "multi_of": 0
+    },
+    {
+      "oid": 25,
+      "schema": "pg_catalog",
+      "name": "text",
+      "kind": "b",
+      "category": "S",
+      "elem": 0,
+      "base": 0,
+      "range_subtype": 0,
+      "multi_of": 0
+    },
+    {
+      "oid": 1009,
+      "schema": "pg_catalog",
+      "name": "_text",
+      "kind": "b",
+      "category": "A",
+      "elem": 25,
+      "base": 0,
+      "range_subtype": 0,
+      "multi_of": 0
+    },
+    {
+      "oid": 1184,
+      "schema": "pg_catalog",
+      "name": "timestamptz",
+      "kind": "b",
+      "category": "D",
+      "elem": 0,
+      "base": 0,
+      "range_subtype": 0,
+      "multi_of": 0
+    },
+    {
+      "oid": 3802,
+      "schema": "pg_catalog",
+      "name": "jsonb",
+      "kind": "b",
+      "category": "U",
+      "elem": 0,
+      "base": 0,
+      "range_subtype": 0,
+      "multi_of": 0
+    }
+  ],
+  "enums": [],
+  "funcs": [],
+  "hash": "3886abe83170bea4b8a8355ad30eeeabc315dce40e08d07ae8dad6bc84f67888"
+}

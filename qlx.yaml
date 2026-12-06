@@ -1,0 +1,9 @@
+package: db
+out: db
+lock: schema.lock
+migrations: migrations
+targets: [16, 17, 18, 19]
+ids: string
+date: qt
+timestamptz: stdlib
+nullable: null

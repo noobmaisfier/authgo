@@ -74,6 +74,7 @@ func main() {
 
 	auth, err := authgo.New(authgo.Config{
 		DB:             pool,
+		IDKey:          []byte("authgo-dev-id-key-32-bytes-minimum!"),
 		BaseURL:        "http://localhost:8080",
 		TrustedOrigins: []string{"http://localhost:5173"}, // ton front (Vite, Next...)
 		EmailAndPassword: authgo.EmailAndPasswordConfig{
@@ -115,7 +116,7 @@ func main() {
 				log.Printf("compte %s supprimé : nettoie boutiques, commandes, fichiers...", u.ID)
 				return nil
 			},
-			ExportData: func(ctx context.Context, userID string) (map[string]any, error) {
+			ExportData: func(ctx context.Context, userID authgo.UserID) (map[string]any, error) {
 				return map[string]any{"boutiques": []string{}, "commandes": []string{}}, nil
 			},
 			// Exemple : refuser un domaine. Toute autre erreur => USER_CREATION_REJECTED.

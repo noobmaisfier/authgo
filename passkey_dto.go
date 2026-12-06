@@ -24,7 +24,7 @@ type passkeyFinishRequest struct {
 
 // Passkey : une clé d'accès enregistrée.
 type Passkey struct {
-	ID         string     `json:"id"`
+	ID         PasskeyID  `json:"id"`
 	Name       string     `json:"name"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
@@ -38,10 +38,10 @@ type passkeyResponse struct {
 }
 
 type passkeyRenameRequest struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID   PasskeyID `json:"id"`
+	Name string    `json:"name"`
 }
 
 type passkeyDeleteRequest struct {
-	ID string `json:"id"`
+	ID PasskeyID `json:"id"`
 }

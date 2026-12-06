@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/noobmaisfier/authgo/db"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 const frontOrigin = "https://app.example.com"
@@ -133,14 +135,14 @@ func registerPasskey(t *testing.T, c *tclient, sa *softAuth, name, password stri
 	return st, res.Passkey
 }
 
-func loginPasskey(t *testing.T, c *tclient, sa *softAuth, userID string) (int, authResponse) {
+func loginPasskey(t *testing.T, c *tclient, sa *softAuth, userID UserID) (int, authResponse) {
 	t.Helper()
 	var begin passkeyBeginResponse
 	if st := c.call("POST", "/passkey/login/begin", map[string]string{}, &begin); st != 200 {
 		t.Fatalf("login/begin : %d", st)
 	}
 	var res authResponse
-	st := c.call("POST", "/passkey/login/finish", map[string]any{"challengeId": begin.ChallengeID, "credential": sa.assert(t, begin.Options, []byte(userID))}, &res)
+	st := c.call("POST", "/passkey/login/finish", map[string]any{"challengeId": begin.ChallengeID, "credential": sa.assert(t, begin.Options, []byte(userID.String()))}, &res)
 	return st, res
 }
 
@@ -161,7 +163,7 @@ func TestPasskeyRegisterAndLogin(t *testing.T) {
 	sel, _ := pk["authenticatorSelection"].(map[string]any)
 	rp, _ := pk["rp"].(map[string]any)
 	usr, _ := pk["user"].(map[string]any)
-	if sel["residentKey"] != "required" || sel["userVerification"] != "required" || rp["id"] != "app.example.com" || rp["name"] != "MonSaaS" || usr["id"] != b64u([]byte(user.ID)) {
+	if sel["residentKey"] != "required" || sel["userVerification"] != "required" || rp["id"] != "app.example.com" || rp["name"] != "MonSaaS" || usr["id"] != b64u([]byte(user.ID.String())) {
 		t.Fatalf("options inattendues : %v", pk)
 	}
 	if begin.ChallengeID == "" {
@@ -177,7 +179,7 @@ func TestPasskeyRegisterAndLogin(t *testing.T) {
 	if st := c.call("POST", "/passkey/register/finish", map[string]any{"challengeId": begin.ChallengeID, "credential": sa.register(t, begin.Options)}, &res); st != 200 {
 		t.Fatalf("register/finish : %d", st)
 	}
-	if res.Passkey.Name != "iPhone" || res.Passkey.ID == "" {
+	if res.Passkey.Name != "iPhone" || res.Passkey.ID.IsZero() {
 		t.Fatalf("passkey : %+v", res.Passkey)
 	}
 	// le défi est à usage unique
@@ -206,7 +208,7 @@ func TestPasskeyRegisterAndLogin(t *testing.T) {
 	// défi de connexion : usage unique
 	var lb passkeyBeginResponse
 	fresh.call("POST", "/passkey/login/begin", map[string]string{}, &lb)
-	assertion := sa.assert(t, lb.Options, []byte(user.ID))
+	assertion := sa.assert(t, lb.Options, []byte(user.ID.String()))
 	fresh.wantStatus(200, "POST", "/passkey/login/finish", map[string]any{"challengeId": lb.ChallengeID, "credential": assertion})
 	fresh.wantCode("PASSKEY_CHALLENGE_EXPIRED", "POST", "/passkey/login/finish", map[string]any{"challengeId": lb.ChallengeID, "credential": assertion})
 
@@ -221,7 +223,7 @@ func TestPasskeyRegisterAndLogin(t *testing.T) {
 	var lb2 passkeyBeginResponse
 	cl := e.newClient()
 	cl.call("POST", "/passkey/login/begin", map[string]string{}, &lb2)
-	cl.call("POST", "/passkey/login/finish", map[string]any{"challengeId": lb2.ChallengeID, "credential": sa.assert(t, lb2.Options, []byte(user.ID))}, &er)
+	cl.call("POST", "/passkey/login/finish", map[string]any{"challengeId": lb2.ChallengeID, "credential": sa.assert(t, lb2.Options, []byte(user.ID.String()))}, &er)
 	if er.Code != "PASSKEY_CLONE_DETECTED" {
 		t.Fatalf("PASSKEY_CLONE_DETECTED attendu, reçu %q", er.Code)
 	}
@@ -254,18 +256,18 @@ func TestPasskeyLoginRejections(t *testing.T) {
 	// origine fausse (page de phishing)
 	evil := *sa
 	evil.origin = "https://evil.example"
-	try("mauvaise origine", &evil, []byte(user.ID), "PASSKEY_NOT_RECOGNIZED")
+	try("mauvaise origine", &evil, []byte(user.ID.String()), "PASSKEY_NOT_RECOGNIZED")
 	// mauvais rpId
 	wrongRP := *sa
 	wrongRP.rpID = "evil.example"
-	try("mauvais rpId", &wrongRP, []byte(user.ID), "PASSKEY_NOT_RECOGNIZED")
+	try("mauvais rpId", &wrongRP, []byte(user.ID.String()), "PASSKEY_NOT_RECOGNIZED")
 	// clé inconnue
-	try("clé inconnue", newSoftAuth(t, "app.example.com", frontOrigin), []byte(user.ID), "PASSKEY_NOT_RECOGNIZED")
+	try("clé inconnue", newSoftAuth(t, "app.example.com", frontOrigin), []byte(user.ID.String()), "PASSKEY_NOT_RECOGNIZED")
 	// signature d'une autre clé avec l'identifiant de la bonne passkey
 	forged := *sa
 	other := newSoftAuth(t, "app.example.com", frontOrigin)
 	forged.key = other.key
-	try("signature falsifiée", &forged, []byte(user.ID), "PASSKEY_NOT_RECOGNIZED")
+	try("signature falsifiée", &forged, []byte(user.ID.String()), "PASSKEY_NOT_RECOGNIZED")
 	// user handle d'un autre compte
 	try("user handle incohérent", sa, []byte("autre-utilisateur"), "PASSKEY_NOT_RECOGNIZED")
 
@@ -313,21 +315,21 @@ func TestPasskeyRegistrationRules(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("2e passkey : %d", st)
 	}
-	c.wantStatus(200, "POST", "/passkey/rename", map[string]string{"id": second.ID, "name": "YubiKey"})
-	c.wantCode("INVALID_NAME", "POST", "/passkey/rename", map[string]string{"id": second.ID, "name": "  "})
-	other.wantCode("PASSKEY_NOT_FOUND", "POST", "/passkey/rename", map[string]string{"id": second.ID, "name": "pirate"})
-	other.wantCode("PASSKEY_NOT_DELETABLE", "POST", "/passkey/delete", map[string]string{"id": second.ID})
+	c.wantStatus(200, "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "YubiKey"})
+	c.wantCode("INVALID_NAME", "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "  "})
+	other.wantCode("PASSKEY_NOT_FOUND", "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "pirate"})
+	other.wantCode("PASSKEY_NOT_DELETABLE", "POST", "/passkey/delete", map[string]string{"id": second.ID.String()})
 	var list []Passkey
 	c.call("GET", "/passkey/list", nil, &list)
 	if len(list) != 2 || list[1].Name != "YubiKey" {
 		t.Fatalf("liste : %+v", list)
 	}
-	c.wantStatus(200, "POST", "/passkey/delete", map[string]string{"id": second.ID})
+	c.wantStatus(200, "POST", "/passkey/delete", map[string]string{"id": second.ID.String()})
 
 	// jamais la dernière méthode de connexion : sans mot de passe, la dernière passkey reste
-	e.pool.Exec(t.Context(), `DELETE FROM auth_accounts WHERE user_id = $1`, user.ID)
+	e.pool.Exec(t.Context(), `DELETE FROM auth_accounts WHERE user_id = $1`, user.ID.Int64())
 	c.call("GET", "/passkey/list", nil, &list)
-	c.wantCode("PASSKEY_NOT_DELETABLE", "POST", "/passkey/delete", map[string]string{"id": list[0].ID})
+	c.wantCode("PASSKEY_NOT_DELETABLE", "POST", "/passkey/delete", map[string]string{"id": list[0].ID.String()})
 }
 
 func TestPasskeyAccountGuardCountsPasskeys(t *testing.T) {
@@ -342,9 +344,9 @@ func TestPasskeyAccountGuardCountsPasskeys(t *testing.T) {
 	if len(accounts) != 1 {
 		t.Fatalf("comptes : %+v", accounts)
 	}
-	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": accounts[0].ID})
+	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": accounts[0].ID.String()})
 	// la passkey fonctionne toujours : connexion sans mot de passe
-	if st, _ := loginPasskey(t, e.newClient(), sa, accounts[0].ID[:0]+"unused"); st == 200 {
+	if st, _ := loginPasskey(t, e.newClient(), sa, qt.IDOf[db.AuthUsersIDSpace](999999)); st == 200 {
 		t.Fatal("user handle faux accepté")
 	}
 }

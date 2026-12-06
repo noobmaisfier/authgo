@@ -1,6 +1,9 @@
 package authgo
 
-import "context"
+import (
+	"context"
+	"strconv"
+)
 
 // RotationCount : bilan pour une famille de secrets.
 type RotationCount struct {
@@ -49,7 +52,7 @@ func (a *Auth) RotateEncryptionKeys(ctx context.Context) (RotationReport, error)
 
 func (a *Auth) rotateTwoFactor(ctx context.Context) (RotationCount, error) {
 	var c RotationCount
-	after := ""
+	var after UserID
 	for {
 		page, err := a.dbTwoFactorSecretsPage(ctx, after, rotationPage)
 		if err != nil {
@@ -59,22 +62,23 @@ func (a *Auth) rotateTwoFactor(ctx context.Context) (RotationCount, error) {
 			return c, nil
 		}
 		for _, r := range page {
-			after = r.Key
-			plain, current, err := a.twoFactorKeys.decrypt(r.Key, r.Enc)
+			after = r.UserID
+			aad := strconv.FormatInt(r.UserID.Int64(), 10)
+			plain, current, err := a.twoFactorKeys.decrypt(aad, r.Enc)
 			switch {
 			case err != nil:
 				c.Unreadable++
-				a.log.Warn("authgo: secret 2FA illisible pendant la rotation", "user", r.Key)
+				a.log.Warn("authgo: secret 2FA illisible pendant la rotation", "user", r.UserID)
 				continue
 			case current:
 				c.AlreadyCurrent++
 				continue
 			}
-			enc, err := a.twoFactorKeys.encrypt(r.Key, plain)
+			enc, err := a.twoFactorKeys.encrypt(aad, plain)
 			if err != nil {
 				return c, err
 			}
-			ok, err := a.dbReplaceTwoFactorSecret(ctx, r.Key, r.Enc, enc)
+			ok, err := a.dbReplaceTwoFactorSecret(ctx, r.UserID, r.Enc, enc)
 			if err != nil {
 				return c, err
 			}
@@ -89,7 +93,7 @@ func (a *Auth) rotateTwoFactor(ctx context.Context) (RotationCount, error) {
 
 func (a *Auth) rotateTokens(ctx context.Context) (RotationCount, error) {
 	var c RotationCount
-	after := ""
+	var after AccountID
 	for {
 		page, err := a.dbTokenSecretsPage(ctx, after, rotationPage)
 		if err != nil {
@@ -118,11 +122,11 @@ func (a *Auth) rotateTokens(ctx context.Context) (RotationCount, error) {
 				}
 				return &n, false, true, nil
 			}
-			access, accCur, accOK, err := reencrypt(r.Access)
+			access, accCur, accOK, err := reencrypt(r.Access.Ptr())
 			if err != nil {
 				return c, err
 			}
-			refresh, refCur, refOK, err := reencrypt(r.Refresh)
+			refresh, refCur, refOK, err := reencrypt(r.Refresh.Ptr())
 			if err != nil {
 				return c, err
 			}

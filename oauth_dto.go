@@ -1,6 +1,10 @@
 package authgo
 
-import "time"
+import (
+	"time"
+
+	"github.com/noobmaisfier/qlx/qt"
+)
 
 type oauthStartRequest struct {
 	Provider           string `json:"provider"`
@@ -28,18 +32,18 @@ type oauthState struct {
 	CallbackURL        string
 	ErrorCallbackURL   string
 	NewUserCallbackURL string
-	LinkUserID         string // non vide : liaison à un compte connecté, pas une connexion
+	LinkUserID         qt.Null[UserID] // défini : liaison à un compte connecté, pas une connexion
 }
 
 // Account : une méthode de connexion (providerId "credential" = mot de passe).
 type Account struct {
-	ID         string    `json:"id"`
+	ID         AccountID `json:"id"`
 	ProviderID string    `json:"providerId"`
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type unlinkAccountRequest struct {
-	ID string `json:"id"`
+	ID AccountID `json:"id"`
 }
 
 // unlinkAccountResponse : Revoked indique si l'accès a aussi été révoqué chez le fournisseur

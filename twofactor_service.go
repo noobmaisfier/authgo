@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/noobmaisfier/qlx/qt"
 )
 
 const twoFactorChallengeTTL = 10 * time.Minute
@@ -25,7 +27,7 @@ func (a *Auth) requireTwoFactor() error {
 
 // checkPasswordIfAny : opérations sensibles (activer/désactiver la 2FA) = mot de passe exigé
 // si le compte en a un. Un compte OAuth sans mot de passe n'a rien à saisir.
-func (a *Auth) checkPasswordIfAny(ctx context.Context, userID, password string) error {
+func (a *Auth) checkPasswordIfAny(ctx context.Context, userID UserID, password string) error {
 	hash, err := a.dbCredentialHash(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -41,7 +43,7 @@ func (a *Auth) checkPasswordIfAny(ctx context.Context, userID, password string) 
 
 // checkPasswordOrTOTP exige le mot de passe si le compte en a un ; sinon (compte sans mot de passe),
 // exige un code TOTP valide pour empêcher la désactivation de la 2FA sans preuve.
-func (a *Auth) checkPasswordOrTOTP(ctx context.Context, userID, password, code string) error {
+func (a *Auth) checkPasswordOrTOTP(ctx context.Context, userID UserID, password, code string) error {
 	hash, err := a.dbCredentialHash(ctx, userID)
 	if err == nil {
 		if utf8.RuneCountInString(password) > a.cfg.EmailAndPassword.MaxPasswordLength || !verifyPassword(password, hash) {
@@ -73,7 +75,7 @@ func (a *Auth) twoFactorEnable(ctx context.Context, user User) (twoFactorSetupRe
 	if _, err := rand.Read(secret); err != nil {
 		return twoFactorSetupResponse{}, err
 	}
-	enc, err := a.twoFactorKeys.encrypt(user.ID, secret)
+	enc, err := a.twoFactorKeys.encrypt(strconv.FormatInt(user.ID.Int64(), 10), secret)
 	if err != nil {
 		return twoFactorSetupResponse{}, err
 	}
@@ -90,7 +92,7 @@ func (a *Auth) twoFactorEnable(ctx context.Context, user User) (twoFactorSetupRe
 }
 
 // verifyTOTP vérifie un code et le consomme (anti-rejeu).
-func (a *Auth) verifyTOTP(ctx context.Context, userID, code string) error {
+func (a *Auth) verifyTOTP(ctx context.Context, userID UserID, code string) error {
 	enc, last, err := a.dbTwoFactor(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrTwoFactorNotSetUp
@@ -98,7 +100,7 @@ func (a *Auth) verifyTOTP(ctx context.Context, userID, code string) error {
 	if err != nil {
 		return err
 	}
-	secret, _, err := a.twoFactorKeys.decrypt(userID, enc)
+	secret, _, err := a.twoFactorKeys.decrypt(strconv.FormatInt(userID.Int64(), 10), enc)
 	if err != nil {
 		return err // clé de chiffrement modifiée ou données corrompues : erreur interne
 	}
@@ -163,7 +165,7 @@ func (a *Auth) needsTwoFactor(r *http.Request, user User) (bool, error) {
 }
 
 // trustDevice enregistre l'appareil : cookie (web) ou jeton renvoyé dans le corps (bearer).
-func (a *Auth) trustDevice(w http.ResponseWriter, r *http.Request, userID string) (*string, error) {
+func (a *Auth) trustDevice(w http.ResponseWriter, r *http.Request, userID UserID) (*string, error) {
 	if a.cfg.TwoFactor.DisableTrustedDevices {
 		return nil, nil
 	}
@@ -191,7 +193,7 @@ func (a *Auth) trustDevice(w http.ResponseWriter, r *http.Request, userID string
 
 // beginTwoFactor ouvre un challenge (10 min, 5 essais) à la place d'une session.
 // Le jeton est posé dans un cookie HttpOnly ; renvoyé aussi pour les clients bearer.
-func (a *Auth) beginTwoFactor(w http.ResponseWriter, r *http.Request, userID string) (string, error) {
+func (a *Auth) beginTwoFactor(w http.ResponseWriter, r *http.Request, userID UserID) (string, error) {
 	if !a.cfg.TwoFactor.Enabled {
 		// Fail-closed : ne jamais ouvrir de session si un compte a la 2FA et que la fonction est coupée.
 		return "", ErrTwoFactorUnavailable
@@ -200,15 +202,17 @@ func (a *Auth) beginTwoFactor(w http.ResponseWriter, r *http.Request, userID str
 	if err := a.dbInsertVerification(r.Context(), userID, kindTwoFactor, hash, time.Now().Add(twoFactorChallengeTTL)); err != nil {
 		return "", err
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     a.twoFactorCookieName,
-		Value:    raw,
-		Path:     a.cfg.BasePath + "/two-factor",
-		MaxAge:   int(twoFactorChallengeTTL.Seconds()),
-		HttpOnly: true,
-		Secure:   a.secure,
-		SameSite: a.cfg.Cookie.SameSite,
-	})
+	if r.Header.Get("X-Auth-Bearer") == "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     a.twoFactorCookieName,
+			Value:    raw,
+			Path:     a.cfg.BasePath + "/two-factor",
+			MaxAge:   int(twoFactorChallengeTTL.Seconds()),
+			HttpOnly: true,
+			Secure:   a.secure,
+			SameSite: a.cfg.Cookie.SameSite,
+		})
+	}
 	return raw, nil
 }
 
@@ -225,7 +229,7 @@ func (a *Auth) clearTwoFactorCookie(w http.ResponseWriter) {
 }
 
 // twoFactorChallenge : réponse standard "2FA requise" pour les connexions password / ID token.
-func (a *Auth) twoFactorChallenge(w http.ResponseWriter, r *http.Request, userID string) (twoFactorRequiredResponse, error) {
+func (a *Auth) twoFactorChallenge(w http.ResponseWriter, r *http.Request, userID UserID) (twoFactorRequiredResponse, error) {
 	raw, err := a.beginTwoFactor(w, r, userID)
 	if err != nil {
 		return twoFactorRequiredResponse{}, err
@@ -327,7 +331,7 @@ func (a *Auth) sendTwoFactorOTP(r *http.Request, req twoFactorSendOTPRequest) (s
 		if user.PhoneNumber == nil {
 			return "", ErrPhoneNotSet
 		}
-		if err := a.reserveSMS(ctx, userID, *user.PhoneNumber, "two_factor", ""); err != nil {
+		if err := a.reserveSMS(ctx, qt.Some(userID), *user.PhoneNumber, "two_factor", ""); err != nil {
 			return "", err
 		}
 	}

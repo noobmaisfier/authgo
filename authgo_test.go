@@ -64,7 +64,7 @@ func TestEmailPasswordFlow(t *testing.T) {
 		t.Fatalf("2 sessions attendues, %d reçues", len(list))
 	}
 	current := 0
-	var otherID string
+	var otherID SessionID
 	for _, s := range list {
 		if s.Current {
 			current++
@@ -75,11 +75,11 @@ func TestEmailPasswordFlow(t *testing.T) {
 	if current != 1 {
 		t.Fatalf("exactement 1 session courante attendue, %d", current)
 	}
-	c.wantStatus(200, "POST", "/revoke-session", map[string]string{"id": otherID})
+	c.wantStatus(200, "POST", "/revoke-session", map[string]string{"id": otherID.String()})
 	if sd := e.session(other); sd != nil {
 		t.Fatal("la session révoquée doit être invalide")
 	}
-	c.wantCode("SESSION_NOT_FOUND", "POST", "/revoke-session", map[string]string{"id": otherID})
+	c.wantCode("SESSION_NOT_FOUND", "POST", "/revoke-session", map[string]string{"id": otherID.String()})
 
 	// non authentifié
 	e.newClient().wantCode("UNAUTHORIZED", "GET", "/list-sessions", nil)
