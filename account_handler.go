@@ -14,7 +14,7 @@ func (a *Auth) handleChangeEmail(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if err := a.checkPasswordIfAny(r.Context(), sd.User.ID, req.Password); err != nil {
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	if err := a.changeEmail(r.Context(), sd.User, req); err != nil {
@@ -79,7 +79,7 @@ func (a *Auth) handleExportData(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if err := a.checkPasswordIfAny(r.Context(), sd.User.ID, req.Password); err != nil {
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	exp, err := a.ExportUserData(r.Context(), sd.User.ID)

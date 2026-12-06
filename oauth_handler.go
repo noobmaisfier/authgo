@@ -38,6 +38,9 @@ func (a *Auth) handleOAuthLink(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
+		return err
+	}
 	u, err := a.oauthStart(w, r, req, qt.Some(sd.User.ID))
 	if err != nil {
 		return err
@@ -257,6 +260,9 @@ func (a *Auth) handleUnlinkAccount(w http.ResponseWriter, r *http.Request) error
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
+		return err
+	}
 	// Les tokens doivent être lus avant la suppression de la ligne.
 	providerID, tokens, tokErr := a.dbAccountTokensByID(r.Context(), req.ID, sd.User.ID)
 	n, err := a.dbDeleteAccount(r.Context(), req.ID, sd.User.ID, a.cfg.PhoneLogin.Enabled, a.cfg.MagicLink.Send != nil)
@@ -287,6 +293,9 @@ func (a *Auth) handleOAuthLinkIDToken(w http.ResponseWriter, r *http.Request) er
 	}
 	var req idTokenSignInRequest
 	if err := decodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	p, ok := a.oauth[req.Provider]

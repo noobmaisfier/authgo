@@ -16,7 +16,7 @@ func (a *Auth) createSession(ctx context.Context, userID UserID, r *http.Request
 		UserID:    userID,
 		ExpiresAt: time.Now().Add(a.cfg.Session.ExpiresIn),
 		IPAddress: strPtr(a.clientIP(r)),
-		UserAgent: strPtr(truncate(r.UserAgent(), 255)),
+		UserAgent: strPtr(truncateRunes(r.UserAgent(), 255)),
 	}
 	if err := a.dbInsertSession(ctx, &s, hash); err != nil {
 		return Session{}, "", err

@@ -3,6 +3,7 @@ package authgo
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -303,5 +304,109 @@ func TestHooks(t *testing.T) {
 	e.newClient().wantStatus(200, "POST", "/sign-in/email", map[string]string{"email": "ok@example.com", "password": pw})
 	if len(sessions) != 2 {
 		t.Fatalf("OnSessionCreated après connexion : %v", sessions)
+	}
+}
+
+func TestSecurityHardening(t *testing.T) {
+	// argon2id : paramètres hors bornes rejetés sans allocation
+	if verifyPassword("x", "$argon2id$v=19$m=99999999,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") {
+		t.Fatal("m hors borne accepté")
+	}
+	if verifyPassword("x", "$argon2id$v=19$m=19456,t=99,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") {
+		t.Fatal("t hors borne accepté")
+	}
+
+	tokCh := make(chan string, 1)
+	e := newEnv(t, func(c *Config) {
+		c.TwoFactor = TwoFactorConfig{Enabled: true, EncryptionKey: testKey}
+		c.MagicLink = MagicLinkConfig{
+			AutoSignUp: true,
+			Send: func(_ context.Context, m MagicLinkPayload) error {
+				select {
+				case tokCh <- m.Token:
+				default:
+				}
+				return nil
+			},
+		}
+	})
+	c := e.c
+	e.signUp(c, "hard@example.com", pw)
+
+	// Image : schéma javascript: / data: refusé ; en-tête nosniff présent
+	c.wantCode("INVALID_IMAGE", "POST", "/update-user", map[string]string{"image": "javascript:alert(1)"})
+	c.wantCode("INVALID_IMAGE", "POST", "/update-user", map[string]string{"image": "data:image/png;base64,AAAA"})
+	st, _, hdr := c.do("GET", "/get-session", nil)
+	if st != 200 || hdr.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("nosniff manquant : %d %q", st, hdr.Get("X-Content-Type-Options"))
+	}
+
+	// User-Agent multi-octets > 255 octets + octet UTF-8 invalide : pas de 500
+	badUA := strings.Repeat("é", 150) + "\xff"
+	st, _, _ = e.newClient().do("POST", "/sign-in/email", map[string]string{"email": "hard@example.com", "password": pw}, "User-Agent", badUA)
+	if st != 200 {
+		t.Fatalf("sign-in avec User-Agent UTF-8 tronqué/invalide : %d", st)
+	}
+
+	// Step-up TOTP pour un compte sans mot de passe ayant la 2FA active
+	ml := e.newClient()
+	ml.wantStatus(200, "POST", "/sign-in/magic-link", map[string]string{"email": "nopw2fa@example.com"})
+	var sentTok string
+	select {
+	case sentTok = <-tokCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("magic link non envoyé")
+	}
+	ml.wantStatus(200, "POST", "/magic-link/verify", map[string]string{"token": sentTok})
+	var setup twoFactorSetupResponse
+	ml.call("POST", "/two-factor/enable", map[string]string{}, &setup)
+	ml.wantStatus(200, "POST", "/two-factor/confirm", map[string]string{"code": totpAt(t, setup.Secret, -1)})
+	ml.wantCode("INVALID_TWO_FACTOR_CODE", "POST", "/two-factor/regenerate-backup-codes", map[string]string{})
+	ml.wantStatus(200, "POST", "/two-factor/regenerate-backup-codes", map[string]string{"code": totpAt(t, setup.Secret, 0)})
+
+	// clientIP : lecture depuis la droite de X-Forwarded-For et priorité à X-Real-IP
+	eProxy := newEnv(t, func(c *Config) {
+		c.TrustProxyHeaders = true
+		c.TrustedProxyCount = 2
+		c.RateLimit = RateLimitConfig{Window: time.Minute, Max: 50, AccountWindow: time.Minute, AccountMax: 3}
+	})
+	reqProxy := func(xff, xri string) string {
+		r, _ := http.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "10.0.0.99:1234"
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		if xri != "" {
+			r.Header.Set("X-Real-IP", xri)
+		}
+		return eProxy.auth.clientIP(r)
+	}
+	if got := reqProxy("1.2.3.4, 198.51.100.5, 10.0.0.1", ""); got != "198.51.100.5" {
+		t.Fatalf("clientIP XFF 2 hops = %q", got)
+	}
+	if got := reqProxy("1.2.3.4, 198.51.100.5", "203.0.113.7"); got != "203.0.113.7" {
+		t.Fatalf("clientIP X-Real-IP = %q", got)
+	}
+
+	// Lockout par compte même si l'IP change
+	eProxy.signUp(eProxy.newClient(), "lock@example.com", pw)
+	for i := 0; i < 3; i++ {
+		eProxy.newClient().wantCode("INVALID_EMAIL_OR_PASSWORD", "POST", "/sign-in/email",
+			map[string]string{"email": "lock@example.com", "password": "wrong"},
+			"X-Forwarded-For", "198.51.100."+string(rune('1'+i))+", 10.0.0.1")
+	}
+	eProxy.newClient().wantCode("TOO_MANY_REQUESTS", "POST", "/sign-in/email",
+		map[string]string{"email": "lock@example.com", "password": pw},
+		"X-Forwarded-For", "198.51.100.99, 10.0.0.1")
+
+	// changePassword révoque les appareils de confiance (kindTrustedDevice)
+	ch := eProxy.newClient()
+	uLock := eProxy.signUp(ch, "tdrev@example.com", pw)
+	if err := eProxy.auth.dbInsertVerification(t.Context(), uLock.ID, kindTrustedDevice, hashToken("td-1"), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	ch.wantStatus(200, "POST", "/change-password", map[string]string{"currentPassword": pw, "newPassword": "new-secure-password-123"})
+	if n := rowCount(t, eProxy, `SELECT count(*) FROM auth_verifications WHERE user_id = $1 AND kind = 'trusted_device'`, uLock.ID.Int64()); n != 0 {
+		t.Fatalf("trusted_device non révoqué après change-password : %d", n)
 	}
 }

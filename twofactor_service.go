@@ -25,18 +25,24 @@ func (a *Auth) requireTwoFactor() error {
 	return nil
 }
 
-// checkPasswordIfAny : opérations sensibles (activer/désactiver la 2FA) = mot de passe exigé
-// si le compte en a un. Un compte OAuth sans mot de passe n'a rien à saisir.
-func (a *Auth) checkPasswordIfAny(ctx context.Context, userID UserID, password string) error {
-	hash, err := a.dbCredentialHash(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) {
+// checkStepUp exige le mot de passe si le compte en a un ; sinon, si la 2FA est active,
+// exige un code TOTP valide. Un compte sans mot de passe ni 2FA n'a rien à saisir.
+func (a *Auth) checkStepUp(ctx context.Context, user User, password, code string) error {
+	hash, err := a.dbCredentialHash(ctx, user.ID)
+	if err == nil {
+		if utf8.RuneCountInString(password) > a.cfg.EmailAndPassword.MaxPasswordLength || !verifyPassword(password, hash) {
+			return ErrInvalidPassword
+		}
 		return nil
 	}
-	if err != nil {
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if utf8.RuneCountInString(password) > a.cfg.EmailAndPassword.MaxPasswordLength || !verifyPassword(password, hash) {
-		return ErrInvalidPassword
+	if user.TwoFactorEnabled {
+		if !a.cfg.TwoFactor.Enabled {
+			return ErrTwoFactorUnavailable
+		}
+		return a.verifyTOTP(ctx, user.ID, code)
 	}
 	return nil
 }
@@ -93,6 +99,10 @@ func (a *Auth) twoFactorEnable(ctx context.Context, user User) (twoFactorSetupRe
 
 // verifyTOTP vérifie un code et le consomme (anti-rejeu).
 func (a *Auth) verifyTOTP(ctx context.Context, userID UserID, code string) error {
+	accKey := "totp:" + userID.String()
+	if !a.accountLimiter.check(accKey) {
+		return ErrTooManyRequests
+	}
 	enc, last, err := a.dbTwoFactor(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrTwoFactorNotSetUp
@@ -106,6 +116,7 @@ func (a *Auth) verifyTOTP(ctx context.Context, userID UserID, code string) error
 	}
 	step, ok := totpMatch(secret, code, time.Now())
 	if !ok || step <= last {
+		a.accountLimiter.fail(accKey)
 		return ErrInvalidTwoFactorCode
 	}
 	advanced, err := a.dbAdvanceTOTPStep(ctx, userID, step)
@@ -113,8 +124,10 @@ func (a *Auth) verifyTOTP(ctx context.Context, userID UserID, code string) error
 		return err
 	}
 	if !advanced {
+		a.accountLimiter.fail(accKey)
 		return ErrInvalidTwoFactorCode
 	}
+	a.accountLimiter.reset(accKey)
 	return nil
 }
 

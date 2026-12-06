@@ -39,7 +39,7 @@ func (r *updateUserRequest) validate() error {
 		}
 		r.Name = &n
 	}
-	if r.Image != nil && len(*r.Image) > 2048 {
+	if r.Image != nil && *r.Image != "" && !isValidImageURL(*r.Image) {
 		return ErrInvalidImage
 	}
 	return nil

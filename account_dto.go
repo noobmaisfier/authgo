@@ -5,6 +5,7 @@ import "time"
 type changeEmailRequest struct {
 	NewEmail    string `json:"newEmail"`
 	Password    string `json:"password"`    // exigé si le compte a un mot de passe
+	Code        string `json:"code"`        // exigé si compte sans mot de passe avec 2FA
 	CallbackURL string `json:"callbackURL"` // page front qui reçoit ?token=...
 }
 
@@ -14,6 +15,7 @@ type confirmTokenRequest struct {
 
 type deleteAccountRequest struct {
 	Password    string `json:"password"`
+	Code        string `json:"code"`
 	CallbackURL string `json:"callbackURL"` // page front de confirmation (avec SendDeleteConfirmation)
 }
 

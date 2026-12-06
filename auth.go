@@ -20,8 +20,9 @@ type Auth struct {
 	cfg        Config
 	db         DB
 	dialect    q.Dialect
-	log        *slog.Logger
-	limiter    *limiter
+	log            *slog.Logger
+	limiter        *limiter
+	accountLimiter *limiter
 	trusted    map[string]struct{}
 	apiURL     string // BaseURL + BasePath
 	frontURL   string // origine front par défaut (redirections)
@@ -57,8 +58,9 @@ func New(cfg Config) (*Auth, error) {
 		cfg:        cfg,
 		db:         cfg.DB,
 		dialect:    q.Dialect{Version: q.PG18},
-		log:        cfg.Logger,
-		limiter:    newLimiter(cfg.RateLimit),
+		log:            cfg.Logger,
+		limiter:        newLimiter(cfg.RateLimit),
+		accountLimiter: newAccountLimiter(cfg.RateLimit),
 		trusted:    map[string]struct{}{},
 		apiURL:     cfg.BaseURL + cfg.BasePath,
 		frontURL:   originOf(cfg.BaseURL),
@@ -138,7 +140,7 @@ func (a *Auth) routes(mux *http.ServeMux) {
 	// Credentials
 	mux.HandleFunc("POST /sign-up/email", a.handle(a.limited(a.handleSignUp)))
 	mux.HandleFunc("POST /sign-in/email", a.handle(a.limited(a.handleSignIn)))
-	mux.HandleFunc("POST /change-password", a.handle(a.handleChangePassword))
+	mux.HandleFunc("POST /change-password", a.handle(a.limited(a.handleChangePassword)))
 	mux.HandleFunc("POST /request-password-reset", a.handle(a.limited(a.handleRequestPasswordReset)))
 	mux.HandleFunc("POST /reset-password", a.handle(a.limited(a.handleResetPassword)))
 	mux.HandleFunc("POST /send-verification-email", a.handle(a.limited(a.handleSendVerificationEmail)))
@@ -151,9 +153,9 @@ func (a *Auth) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /oauth/callback/{provider}/complete", a.handle(a.limited(a.handleOAuthComplete)))
 	mux.HandleFunc("POST /sign-in/oauth/id-token", a.handle(a.limited(a.handleOAuthIDToken)))
 	mux.HandleFunc("POST /link-oauth/id-token", a.handle(a.limited(a.handleOAuthLinkIDToken)))
-	mux.HandleFunc("POST /link-oauth", a.handle(a.handleOAuthLink))
+	mux.HandleFunc("POST /link-oauth", a.handle(a.limited(a.handleOAuthLink)))
 	mux.HandleFunc("GET /list-accounts", a.handle(a.handleListAccounts))
-	mux.HandleFunc("POST /unlink-account", a.handle(a.handleUnlinkAccount))
+	mux.HandleFunc("POST /unlink-account", a.handle(a.limited(a.handleUnlinkAccount)))
 
 	// Double authentification (TOTP)
 	mux.HandleFunc("POST /two-factor/enable", a.handle(a.limited(a.handleTwoFactorEnable)))
@@ -169,8 +171,8 @@ func (a *Auth) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /passkey/login/begin", a.handle(a.limited(a.handlePasskeyLoginBegin)))
 	mux.HandleFunc("POST /passkey/login/finish", a.handle(a.limited(a.handlePasskeyLoginFinish)))
 	mux.HandleFunc("GET /passkey/list", a.handle(a.handlePasskeyList))
-	mux.HandleFunc("POST /passkey/rename", a.handle(a.handlePasskeyRename))
-	mux.HandleFunc("POST /passkey/delete", a.handle(a.handlePasskeyDelete))
+	mux.HandleFunc("POST /passkey/rename", a.handle(a.limited(a.handlePasskeyRename)))
+	mux.HandleFunc("POST /passkey/delete", a.handle(a.limited(a.handlePasskeyDelete)))
 
 	// Téléphone (SMS)
 	mux.HandleFunc("POST /phone/send-code", a.handle(a.limited(a.handlePhoneSendCode)))

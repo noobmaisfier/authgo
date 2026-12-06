@@ -315,16 +315,16 @@ func TestPasskeyRegistrationRules(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("2e passkey : %d", st)
 	}
-	c.wantStatus(200, "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "YubiKey"})
-	c.wantCode("INVALID_NAME", "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "  "})
-	other.wantCode("PASSKEY_NOT_FOUND", "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "pirate"})
-	other.wantCode("PASSKEY_NOT_DELETABLE", "POST", "/passkey/delete", map[string]string{"id": second.ID.String()})
+	c.wantStatus(200, "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "YubiKey", "password": pw})
+	c.wantCode("INVALID_NAME", "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "  ", "password": pw})
+	other.wantCode("PASSKEY_NOT_FOUND", "POST", "/passkey/rename", map[string]string{"id": second.ID.String(), "name": "pirate", "password": pw})
+	other.wantCode("PASSKEY_NOT_DELETABLE", "POST", "/passkey/delete", map[string]string{"id": second.ID.String(), "password": pw})
 	var list []Passkey
 	c.call("GET", "/passkey/list", nil, &list)
 	if len(list) != 2 || list[1].Name != "YubiKey" {
 		t.Fatalf("liste : %+v", list)
 	}
-	c.wantStatus(200, "POST", "/passkey/delete", map[string]string{"id": second.ID.String()})
+	c.wantStatus(200, "POST", "/passkey/delete", map[string]string{"id": second.ID.String(), "password": pw})
 
 	// jamais la dernière méthode de connexion : sans mot de passe, la dernière passkey reste
 	e.pool.Exec(t.Context(), `DELETE FROM auth_accounts WHERE user_id = $1`, user.ID.Int64())
@@ -344,7 +344,7 @@ func TestPasskeyAccountGuardCountsPasskeys(t *testing.T) {
 	if len(accounts) != 1 {
 		t.Fatalf("comptes : %+v", accounts)
 	}
-	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": accounts[0].ID.String()})
+	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": accounts[0].ID.String(), "password": pw})
 	// la passkey fonctionne toujours : connexion sans mot de passe
 	if st, _ := loginPasskey(t, e.newClient(), sa, qt.IDOf[db.AuthUsersIDSpace](999999)); st == 200 {
 		t.Fatal("user handle faux accepté")

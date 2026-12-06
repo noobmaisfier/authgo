@@ -92,18 +92,25 @@ func (a *Auth) signIn(ctx context.Context, req signInRequest) (User, error) {
 	if err != nil || req.Password == "" || utf8.RuneCountInString(req.Password) > a.cfg.EmailAndPassword.MaxPasswordLength {
 		return User{}, ErrInvalidCredentials
 	}
+	accKey := "signin:" + email
+	if !a.accountLimiter.check(accKey) {
+		return User{}, ErrTooManyRequests
+	}
 
 	user, hash, err := a.dbCredentialByEmail(ctx, email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		verifyPassword(req.Password, a.dummyHash) // même coût que pour un vrai compte
+		a.accountLimiter.fail(accKey)
 		return User{}, ErrInvalidCredentials
 	}
 	if err != nil {
 		return User{}, err
 	}
 	if !verifyPassword(req.Password, hash) {
+		a.accountLimiter.fail(accKey)
 		return User{}, ErrInvalidCredentials
 	}
+	a.accountLimiter.reset(accKey)
 
 	if a.cfg.EmailAndPassword.RequireEmailVerification && !user.EmailVerified {
 		if err := a.sendVerification(ctx, user, ""); err != nil {
@@ -115,6 +122,10 @@ func (a *Auth) signIn(ctx context.Context, req signInRequest) (User, error) {
 }
 
 func (a *Auth) changePassword(ctx context.Context, sd *SessionData, req changePasswordRequest) error {
+	accKey := "chpw:" + sd.User.ID.String()
+	if !a.accountLimiter.check(accKey) {
+		return ErrTooManyRequests
+	}
 	current, err := a.dbCredentialHash(ctx, sd.User.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInvalidPassword
@@ -123,8 +134,10 @@ func (a *Auth) changePassword(ctx context.Context, sd *SessionData, req changePa
 		return err
 	}
 	if !verifyPassword(req.CurrentPassword, current) {
+		a.accountLimiter.fail(accKey)
 		return ErrInvalidPassword
 	}
+	a.accountLimiter.reset(accKey)
 	if err := a.validatePassword(req.NewPassword); err != nil {
 		return err
 	}
@@ -133,6 +146,9 @@ func (a *Auth) changePassword(ctx context.Context, sd *SessionData, req changePa
 		return err
 	}
 	if err := a.dbSetCredentialHash(ctx, sd.User.ID, hash); err != nil {
+		return err
+	}
+	if err := a.dbDeleteTrustedDevices(ctx, sd.User.ID); err != nil {
 		return err
 	}
 	if req.RevokeOtherSessions {

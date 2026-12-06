@@ -116,3 +116,10 @@ func (a *Auth) dbConsumeVerifyEmail(ctx context.Context, tokenHash string) (User
 	})
 	return userID, err
 }
+
+func (a *Auth) dbDeleteTrustedDevices(ctx context.Context, userID UserID) error {
+	v := db.AuthVerifications
+	_, err := a.exec(ctx,
+		q.DeleteFrom(v).Where(v.Kind.Eq(kindTrustedDevice), v.UserID.Eq(userID)))
+	return err
+}

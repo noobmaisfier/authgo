@@ -10,7 +10,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/noobmaisfier/qlx v1.6.0
 	github.com/noobmaisfier/qlx/pgxexec v1.6.0
-	golang.org/x/crypto v0.57.0
+	golang.org/x/crypto v0.60.0
 )
 
 require (
@@ -25,6 +25,6 @@ require (
 	github.com/tinylib/msgp v1.6.4 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )

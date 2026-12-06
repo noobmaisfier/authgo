@@ -27,9 +27,12 @@ type Config struct {
 	// TrustedOrigins : origines front autorisées (CORS + protection CSRF + redirections),
 	// ex. "https://app.monsaas.com". L'origine de BaseURL est toujours de confiance.
 	TrustedOrigins []string
-	// TrustProxyHeaders : lit X-Forwarded-For / X-Real-IP (à activer derrière un reverse proxy
+	// TrustProxyHeaders : lit X-Real-IP / X-Forwarded-For (à activer derrière un reverse proxy
 	// que tu contrôles, sinon l'IP est falsifiable).
 	TrustProxyHeaders bool
+	// TrustedProxyCount : nombre de proxies de confiance en frontal (défaut 1 si TrustProxyHeaders=true).
+	// Permet de lire X-Forwarded-For depuis la droite sans se faire leurrer par un en-tête client forgé.
+	TrustedProxyCount int
 
 	Session          SessionConfig
 	Cookie           CookieConfig
@@ -249,9 +252,11 @@ type EmailPayload struct {
 }
 
 type RateLimitConfig struct {
-	Disabled bool
-	Window   time.Duration // défaut 1 min
-	Max      int           // défaut 10 requêtes / fenêtre / IP / endpoint sensible
+	Disabled      bool
+	Window        time.Duration // défaut 1 min (par IP + endpoint)
+	Max           int           // défaut 10 requêtes / fenêtre / IP / endpoint sensible
+	AccountWindow time.Duration // défaut 15 min (fenêtre de blocage par compte après échecs)
+	AccountMax    int           // défaut 10 échecs / fenêtre / compte
 }
 
 type Hooks struct {
@@ -342,6 +347,12 @@ func (c *Config) applyDefaults() error {
 	}
 	if c.RateLimit.Max <= 0 {
 		c.RateLimit.Max = 10
+	}
+	if c.RateLimit.AccountWindow <= 0 {
+		c.RateLimit.AccountWindow = 15 * time.Minute
+	}
+	if c.RateLimit.AccountMax <= 0 {
+		c.RateLimit.AccountMax = 10
 	}
 	if ep.ChangeEmailTokenExpiresIn <= 0 {
 		ep.ChangeEmailTokenExpiresIn = time.Hour

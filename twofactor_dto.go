@@ -2,6 +2,7 @@ package authgo
 
 type passwordRequest struct {
 	Password string `json:"password"` // exigé si le compte a un mot de passe
+	Code     string `json:"code"`     // exigé si compte sans mot de passe avec 2FA
 }
 
 type twoFactorDisableRequest struct {

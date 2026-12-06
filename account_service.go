@@ -151,7 +151,7 @@ func (a *Auth) DeleteUser(ctx context.Context, userID UserID) error {
 
 func (a *Auth) requestDeleteAccount(w http.ResponseWriter, ctx context.Context, sd *SessionData, req deleteAccountRequest) (deleteAccountResponse, error) {
 	user := sd.User
-	if err := a.checkPasswordIfAny(ctx, user.ID, req.Password); err != nil {
+	if err := a.checkStepUp(ctx, user, req.Password, req.Code); err != nil {
 		return deleteAccountResponse{}, err
 	}
 	if send := a.cfg.Account.SendDeleteConfirmation; send != nil && user.Email != nil {

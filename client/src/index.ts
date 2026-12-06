@@ -105,22 +105,22 @@ export interface AuthClient {
     oauth(input: OAuthInput): Promise<Result<{ url: string }>>;
   };
   passkey: {
-    /** Ajoute une passkey au compte connecté. `password` est exigé si le compte en a un. */
-    register(input?: { name?: string; password?: string }): Promise<Result<{ passkey: Passkey }>>;
+    /** Ajoute une passkey au compte connecté. `password` est exigé si le compte en a un (ou `code` TOTP si 2FA sans mot de passe). */
+    register(input?: { name?: string; password?: string; code?: string }): Promise<Result<{ passkey: Passkey }>>;
     list(): Promise<Result<Passkey[]>>;
-    rename(input: { id: string; name: string }): Promise<Result<StatusResponse>>;
+    rename(input: { id: string; name: string; password?: string; code?: string }): Promise<Result<StatusResponse>>;
     /** Refuse de supprimer la dernière méthode de connexion du compte. */
-    delete(input: { id: string }): Promise<Result<StatusResponse>>;
+    delete(input: { id: string; password?: string; code?: string }): Promise<Result<StatusResponse>>;
   };
   /** Lie un fournisseur au compte connecté depuis une app mobile (ID token). */
-  linkIdToken(input: IDTokenInput): Promise<Result<StatusResponse>>;
+  linkIdToken(input: IDTokenInput & { password?: string; code?: string }): Promise<Result<StatusResponse>>;
   twoFactor: {
     /** Démarre la configuration : affiche `totpURI` en QR code, puis appelle confirm. */
     enable(input?: { password?: string }): Promise<Result<TwoFactorSetup>>;
     /** Active la 2FA avec le premier code affiché par l'application. */
     confirm(input: { code: string }): Promise<Result<StatusResponse>>;
     disable(input?: { password?: string; code?: string }): Promise<Result<StatusResponse>>;
-    regenerateBackupCodes(input?: { password?: string }): Promise<Result<{ backupCodes: string[] }>>;
+    regenerateBackupCodes(input?: { password?: string; code?: string }): Promise<Result<{ backupCodes: string[] }>>;
     /**
      * Termine une connexion en attente de 2FA. `backup: true` pour un code de secours.
      * `trustDevice: true` : plus de code sur cet appareil pendant 30 jours (durée réglable côté serveur).
@@ -134,7 +134,7 @@ export interface AuthClient {
     sendOtp(input?: { channel?: "email" | PhoneChannel }): Promise<Result<{ status: boolean; sentTo?: string }>>;
   };
   /** Lie un fournisseur au compte connecté (même mécanique que signIn.oauth). */
-  linkOAuth(input: OAuthInput): Promise<Result<{ url: string }>>;
+  linkOAuth(input: OAuthInput & { password?: string; code?: string }): Promise<Result<{ url: string }>>;
   listAccounts(): Promise<Result<Account[]>>;
   /** Termine une connexion par lien magique (appelé par ta page front avec le `token` de l'URL). */
   magicLink: { verify(input: { token: string }): Promise<Result<SignInResponse>> };
@@ -142,26 +142,26 @@ export interface AuthClient {
    * Change l'email du compte : un lien est envoyé à la NOUVELLE adresse (page front -> confirmEmailChange). Sert aussi à
    * ajouter un email à un compte créé par téléphone. `password` est exigé si le compte en a un.
    */
-  changeEmail(input: { newEmail: string; password?: string; callbackURL?: string }): Promise<Result<StatusResponse>>;
+  changeEmail(input: { newEmail: string; password?: string; code?: string; callbackURL?: string }): Promise<Result<StatusResponse>>;
   confirmEmailChange(input: { token: string }): Promise<Result<{ user: User }>>;
   /**
    * Supprime le compte. Selon la configuration du serveur : suppression immédiate (`deleted`), ou envoi d'un email de
    * confirmation (`confirmationSent`, puis confirmDeleteAccount). Sans mot de passe, la session doit être récente
    * (SESSION_NOT_FRESH sinon : reconnecte l'utilisateur).
    */
-  deleteAccount(input?: { password?: string; callbackURL?: string }): Promise<Result<DeleteAccountResponse>>;
+  deleteAccount(input?: { password?: string; code?: string; callbackURL?: string }): Promise<Result<DeleteAccountResponse>>;
   confirmDeleteAccount(input: { token: string }): Promise<Result<DeleteAccountResponse>>;
   /** Exporte les données de l'utilisateur (JSON). `password` est exigé si le compte en a un. */
-  exportData(input?: { password?: string }): Promise<Result<UserExport>>;
+  exportData(input?: { password?: string; code?: string }): Promise<Result<UserExport>>;
   /** `revoked` : l'accès a aussi été révoqué chez le fournisseur (faux si le serveur ne stocke pas ses tokens). */
-  unlinkAccount(input: { id: string }): Promise<Result<{ status: boolean; revoked: boolean }>>;
+  unlinkAccount(input: { id: string; password?: string; code?: string }): Promise<Result<{ status: boolean; revoked: boolean }>>;
   /** Numéro de téléphone vérifié par SMS (canal de récupération 2FA). Les envois sont plafonnés côté serveur. */
   phone: {
     /** Envoie un code au numéro (format international). `password` est exigé si le compte en a un. */
-    sendCode(input: { phone: string; password?: string; channel?: PhoneChannel }): Promise<Result<StatusResponse>>;
+    sendCode(input: { phone: string; password?: string; code?: string; channel?: PhoneChannel }): Promise<Result<StatusResponse>>;
     /** Enregistre le numéro sur le compte avec le code reçu (5 essais). */
     verify(input: { code: string }): Promise<Result<StatusResponse>>;
-    remove(input?: { password?: string }): Promise<Result<StatusResponse>>;
+    remove(input?: { password?: string; code?: string }): Promise<Result<StatusResponse>>;
   };
   signOut(): Promise<Result<StatusResponse>>;
   getSession(): Promise<Result<SessionData | null>>;

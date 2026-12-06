@@ -21,7 +21,7 @@ func (a *Auth) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request
 	}
 	// Ajouter une passkey crée un accès durable : mot de passe exigé (si le compte en a un),
 	// pour qu'une session volée ne suffise pas à s'installer un accès permanent.
-	if err := a.checkPasswordIfAny(r.Context(), sd.User.ID, req.Password); err != nil {
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	res, err := a.passkeyRegisterBegin(r.Context(), sd.User, req.Name)
@@ -126,6 +126,9 @@ func (a *Auth) handlePasskeyRename(w http.ResponseWriter, r *http.Request) error
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
+		return err
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" || utf8.RuneCountInString(name) > 100 {
 		return ErrInvalidName
@@ -152,6 +155,9 @@ func (a *Auth) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) error
 	}
 	var req passkeyDeleteRequest
 	if err := decodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	n, err := a.dbDeletePasskey(r.Context(), req.ID, sd.User.ID, a.cfg.PhoneLogin.Enabled, a.cfg.MagicLink.Send != nil)

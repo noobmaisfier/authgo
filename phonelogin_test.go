@@ -356,7 +356,7 @@ func TestPhoneIsLoginMethodForGuards(t *testing.T) {
 	// compte avec mot de passe + numéro : le mot de passe peut être délié (le numéro reste une méthode)
 	var accounts []Account
 	c.call("GET", "/list-accounts", nil, &accounts)
-	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": accounts[0].ID.String()})
+	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": accounts[0].ID.String(), "password": pw})
 	// et le numéro, désormais seule méthode, est protégé
 	c.wantCode("LAST_LOGIN_METHOD", "POST", "/phone/remove", map[string]string{})
 	if rowCount(t, e, `SELECT count(*) FROM auth_users WHERE id = $1 AND phone_number IS NOT NULL`, user.ID.Int64()) != 1 {

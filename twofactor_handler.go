@@ -15,7 +15,7 @@ func (a *Auth) handleTwoFactorEnable(w http.ResponseWriter, r *http.Request) err
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if err := a.checkPasswordIfAny(r.Context(), sd.User.ID, req.Password); err != nil {
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	res, err := a.twoFactorEnable(r.Context(), sd.User)
@@ -82,7 +82,7 @@ func (a *Auth) handleTwoFactorRegenerate(w http.ResponseWriter, r *http.Request)
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if err := a.checkPasswordIfAny(r.Context(), sd.User.ID, req.Password); err != nil {
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	codes, err := a.twoFactorRegenerateBackupCodes(r.Context(), sd.User)

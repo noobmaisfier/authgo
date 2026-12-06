@@ -329,7 +329,7 @@ func (a *Auth) oauthSignIn(ctx context.Context, providerID string, p OAuthProfil
 		return UserID{}, false, err
 	}
 	var image *string
-	if len(p.Image) <= 2048 {
+	if isValidImageURL(p.Image) {
 		image = strPtr(p.Image)
 	}
 	user, err := a.dbInsertOAuthUser(ctx, name, email, p.EmailVerified, image, providerID, p.ID)

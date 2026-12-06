@@ -13,7 +13,7 @@ func (a *Auth) handlePhoneSendCode(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	// Le numéro devient un canal de récupération 2FA : mot de passe exigé s'il y en a un.
-	if err := a.checkPasswordIfAny(r.Context(), sd.User.ID, req.Password); err != nil {
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	if err := a.phoneSendCode(r.Context(), sd.User, req.Phone, req.Channel); err != nil {
@@ -50,7 +50,7 @@ func (a *Auth) handlePhoneRemove(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if err := a.checkPasswordIfAny(r.Context(), sd.User.ID, req.Password); err != nil {
+	if err := a.checkStepUp(r.Context(), sd.User, req.Password, req.Code); err != nil {
 		return err
 	}
 	if err := a.phoneRemove(r.Context(), sd.User); err != nil {

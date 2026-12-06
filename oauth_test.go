@@ -455,7 +455,7 @@ func TestOAuthLinkAndUnlinkAccounts(t *testing.T) {
 	// lier un compte fournisseur (adresse email différente : autorisé en mode liaison)
 	idp.setProfile(map[string]any{"sub": "idp-user-77", "email": "autre@example.com", "email_verified": true})
 	var res oauthStartResponse
-	if st := c.call("POST", "/link-oauth", map[string]string{"provider": "fakeidp", "callbackURL": "https://app.example.com/settings"}, &res); st != 200 {
+	if st := c.call("POST", "/link-oauth", map[string]string{"provider": "fakeidp", "callbackURL": "https://app.example.com/settings", "password": pw}, &res); st != 200 {
 		t.Fatalf("link-oauth : %d", st)
 	}
 	u, _ := url.Parse(res.URL)
@@ -480,7 +480,7 @@ func TestOAuthLinkAndUnlinkAccounts(t *testing.T) {
 	other := e.newClient()
 	e.signUp(other, "other@example.com", pw)
 	var res2 oauthStartResponse
-	other.call("POST", "/link-oauth", map[string]string{"provider": "fakeidp", "errorCallbackURL": "https://app.example.com/settings"}, &res2)
+	other.call("POST", "/link-oauth", map[string]string{"provider": "fakeidp", "errorCallbackURL": "https://app.example.com/settings", "password": pw}, &res2)
 	u2, _ := url.Parse(res2.URL)
 	idp.mu.Lock()
 	idp.wantChallenge = u2.Query().Get("code_challenge")
@@ -499,9 +499,9 @@ func TestOAuthLinkAndUnlinkAccounts(t *testing.T) {
 			credID = a.ID
 		}
 	}
-	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": idpID.String()})
-	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": credID.String()})
-	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": qt.IDOf[db.AuthAccountsIDSpace](999999).String()})
+	c.wantStatus(200, "POST", "/unlink-account", map[string]string{"id": idpID.String(), "password": pw})
+	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": credID.String(), "password": pw})
+	c.wantCode("ACCOUNT_NOT_UNLINKABLE", "POST", "/unlink-account", map[string]string{"id": qt.IDOf[db.AuthAccountsIDSpace](999999).String(), "password": pw})
 }
 
 func TestOAuthWebFlowTwoFactorRedirect(t *testing.T) {
@@ -567,7 +567,7 @@ func TestLinkOAuthWithIDToken(t *testing.T) {
 	user := e.signUp(c, "me@example.com", pw)
 	link := func(cl *tclient, token string) (int, string) {
 		var er struct{ Code string }
-		st := cl.call("POST", "/link-oauth/id-token", map[string]string{"provider": "fakeidp", "idToken": token}, &er)
+		st := cl.call("POST", "/link-oauth/id-token", map[string]string{"provider": "fakeidp", "idToken": token, "password": pw}, &er)
 		return st, er.Code
 	}
 
@@ -762,7 +762,7 @@ func TestOAuthTokensStoredOnLinkAndKeptWhenNoNewRefreshToken(t *testing.T) {
 	c := e.newClient()
 	user := e.signUp(c, "me@example.com", pw)
 	var res oauthStartResponse
-	c.call("POST", "/link-oauth", map[string]string{"provider": "fakeidp", "callbackURL": "https://app.example.com/settings"}, &res)
+	c.call("POST", "/link-oauth", map[string]string{"provider": "fakeidp", "callbackURL": "https://app.example.com/settings", "password": pw}, &res)
 	u, _ := url.Parse(res.URL)
 	idp.mu.Lock()
 	idp.wantChallenge = u.Query().Get("code_challenge")

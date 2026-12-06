@@ -7,6 +7,7 @@ import (
 
 type passkeyBeginRequest struct {
 	Password string `json:"password"` // exigé si le compte a un mot de passe (enregistrement)
+	Code     string `json:"code"`     // exigé si compte sans mot de passe avec 2FA
 	Name     string `json:"name"`     // nom affiché ("iPhone de Fatou"), enregistrement uniquement
 }
 
@@ -38,10 +39,14 @@ type passkeyResponse struct {
 }
 
 type passkeyRenameRequest struct {
-	ID   PasskeyID `json:"id"`
-	Name string    `json:"name"`
+	ID       PasskeyID `json:"id"`
+	Name     string    `json:"name"`
+	Password string    `json:"password"`
+	Code     string    `json:"code"`
 }
 
 type passkeyDeleteRequest struct {
-	ID PasskeyID `json:"id"`
+	ID       PasskeyID `json:"id"`
+	Password string    `json:"password"`
+	Code     string    `json:"code"`
 }

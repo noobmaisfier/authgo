@@ -100,6 +100,7 @@ func firstNonEmpty(vals ...string) string {
 }
 
 func truncateRunes(s string, n int) string {
+	s = strings.ToValidUTF8(s, "")
 	r := []rune(s)
 	if len(r) > n {
 		return string(r[:n])
@@ -107,23 +108,37 @@ func truncateRunes(s string, n int) string {
 	return s
 }
 
-func truncate(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
+func isValidImageURL(raw string) bool {
+	if raw == "" || len(raw) > 2048 {
+		return false
 	}
-	return s
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 func (a *Auth) clientIP(r *http.Request) string {
 	if a.cfg.TrustProxyHeaders {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if ip := strings.TrimSpace(first); ip != "" {
-				return ip
-			}
-		}
-		if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" {
+		if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" && net.ParseIP(ip) != nil {
 			return ip
+		}
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			var ips []string
+			for _, part := range strings.Split(xff, ",") {
+				if ip := strings.TrimSpace(part); ip != "" && net.ParseIP(ip) != nil {
+					ips = append(ips, ip)
+				}
+			}
+			if len(ips) > 0 {
+				hops := a.cfg.TrustedProxyCount
+				if hops <= 0 {
+					hops = 1
+				}
+				idx := len(ips) - hops
+				if idx < 0 {
+					idx = 0
+				}
+				return ips[idx]
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
