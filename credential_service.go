@@ -66,7 +66,7 @@ func (a *Auth) signUp(ctx context.Context, req signUpRequest) (User, error) {
 	if err := a.beforeUserCreate(ctx, UserDraft{Email: email, Name: name, Method: "email"}); err != nil {
 		return User{}, err
 	}
-	hash, err := hashPassword(req.Password)
+	hash, err := a.hashPassword(req.Password)
 	if err != nil {
 		return User{}, err
 	}
@@ -141,7 +141,7 @@ func (a *Auth) changePassword(ctx context.Context, sd *SessionData, req changePa
 	if err := a.validatePassword(req.NewPassword); err != nil {
 		return err
 	}
-	hash, err := hashPassword(req.NewPassword)
+	hash, err := a.hashPassword(req.NewPassword)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func (a *Auth) resetPassword(ctx context.Context, req resetPasswordRequest) erro
 	if req.Token == "" {
 		return ErrInvalidToken
 	}
-	hash, err := hashPassword(req.NewPassword)
+	hash, err := a.hashPassword(req.NewPassword)
 	if err != nil {
 		return err
 	}

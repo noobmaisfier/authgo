@@ -340,6 +340,63 @@ Hooks: authgo.Hooks{
 `BeforeUserCreate` s'applique à toutes les voies de création (email, OAuth, ID token). Les erreurs de `OnUserCreated` et
 `OnSessionCreated` sont loggées sans annuler l'opération.
 
+## Référence complète `Config`
+
+Tous les champs optionnels prennent des valeurs par défaut sûres dans `authgo.New(cfg)`.
+
+### Racine (`authgo.Config`)
+- `DB` (`DB`, **requis**) : `*pgxpool.Pool`, `*pgx.Conn` ou `pgx.Tx`.
+- `IDKey` (`[]byte`, **requis** si `qt.SetIDKey` non appelé) : clé >= 16 octets pour encoder les IDs opaques `qt.ID` (base58 de 11 caractères).
+- `BaseURL` (`string`, **requis**) : URL absolue du serveur API (ex. `"https://api.monsaas.com"`).
+- `BasePath` (`string`, défaut `"/api/auth"`) : préfixe HTTP sur lequel l'API est montée.
+- `TrustedOrigins` (`[]string`) : origines front autorisées (CORS, CSRF et validation des redirections). L'origine de `BaseURL` est toujours de confiance.
+- `TrustProxyHeaders` (`bool`, défaut `false`) : lit l'IP client depuis `X-Real-IP` puis `X-Forwarded-For` depuis la droite. À activer uniquement derrière un reverse proxy/CDN contrôlé.
+- `TrustedProxyCount` (`int`, défaut `1` si `TrustProxyHeaders=true`) : nombre de proxies de confiance traversés pour lire `X-Forwarded-For` depuis la droite.
+- `Logger` (`*slog.Logger`, défaut `slog.Default()`) : logger structuré.
+
+### `Session` (`SessionConfig`) & `Cookie` (`CookieConfig`)
+- `Session.ExpiresIn` (`time.Duration`, défaut `7 * 24h`) : durée de vie d'une session.
+- `Session.UpdateAge` (`time.Duration`, défaut `24h`) : délai avant prolongation glissante de la session.
+- `Cookie.Name` (`string`, défaut `"auth_session"`, préfixé `__Secure-` en `https`).
+- `Cookie.Domain` (`string`, défaut vide) : ex. `".monsaas.com"` pour partager entre sous-domaines.
+- `Cookie.SameSite` (`http.SameSite`, défaut `http.SameSiteLaxMode`) : `SameSiteNoneMode` exige `BaseURL` en `https`.
+
+### `EmailAndPassword` (`EmailAndPasswordConfig`)
+- `Disabled` (`bool`, défaut `false`) : désactive `/sign-up/email`, `/sign-in/email`, `/change-password`, `/request-password-reset`, `/reset-password` (`503 EMAIL_PASSWORD_UNAVAILABLE`).
+- `MinPasswordLength` (`int`, défaut `8`) · `MaxPasswordLength` (`int`, défaut `128`).
+- `Argon2` (`Argon2Config`) : `Memory` (`uint32` KiB, défaut `19*1024`, max `512*1024`), `Time` (`uint32`, défaut `2`, max `16`), `Threads` (`uint8`, défaut `1`, max `16`).
+- `RequireEmailVerification` (`bool`, défaut `false`) : refuse la connexion tant que l'email n'est pas vérifié (exige `SendVerificationEmail`).
+- `SendVerificationOnSignUp` (`bool`, défaut `false`) : envoie le lien de vérification à l'inscription (implicite si `RequireEmailVerification`).
+- `DisableAutoSignIn` (`bool`, défaut `false`) : n'ouvre pas de session automatiquement après `/sign-up/email`.
+- `ResetPasswordTokenExpiresIn` (`time.Duration`, défaut `1h`) · `VerificationTokenExpiresIn` (`time.Duration`, défaut `24h`) · `ChangeEmailTokenExpiresIn` (`time.Duration`, défaut `1h`).
+- `SendResetPassword`, `SendVerificationEmail`, `SendChangeEmailVerification`, `SendEmailChangedNotice` : callbacks async d'envoi d'emails.
+
+### `RateLimit` (`RateLimitConfig`)
+- `Disabled` (`bool`, défaut `false`) : désactive le rate limiting HTTP et le verrouillage par compte.
+- `Window` (`time.Duration`, défaut `1m`) · `Max` (`int`, défaut `10`) : requêtes par fenêtre, par `IP + route`.
+- `AccountWindow` (`time.Duration`, défaut `15m`) · `AccountMax` (`int`, défaut `10`) : échecs max avant blocage temporaire par compte (`signIn`, `changePassword`, `verifyTOTP`).
+- `Store` (`RateLimitStore`, défaut `nil`) : backend optionnel partagé (`Allow`, `Blocked`, `Reset`) pour déploiement multi-instances (si `nil`, store mémoire borné à 100 000 clés).
+
+### `OAuth` (`OAuthConfig`)
+- `Providers` (`[]OAuthProvider`) : ex. `Google(id, secret)`, `GitHub(id, secret)`, `Apple(bundleIDs...)`, `AppleWeb(servicesID, teamID, keyID, pem)`, ou fournisseur custom.
+- `StoreTokens` (`bool`, défaut `false`) : stocke `access_token` et `refresh_token` chiffrés AES-256-GCM.
+- `TokenEncryptionKey` (`[]byte`, 32 octets, requis si `StoreTokens=true`) · `PreviousTokenEncryptionKeys` (`[][]byte`) : rotation de clés.
+- `HTTPClient` (`*http.Client`, défaut timeout `10s`) : client utilisé pour les échanges OAuth, profils, JWKS et révocations.
+
+### `TwoFactor` (`TwoFactorConfig`) & `Passkey` (`PasskeyConfig`)
+- `TwoFactor.Enabled` (`bool`, défaut `false`) · `Issuer` (`string`, défaut hôte de `BaseURL`).
+- `TwoFactor.EncryptionKey` (`[]byte`, 32 octets, requis si `Enabled=true`) · `PreviousEncryptionKeys` (`[][]byte`).
+- `TwoFactor.TrustDeviceExpiresIn` (`time.Duration`, défaut `30 * 24h`) · `DisableTrustedDevices` (`bool`, défaut `false`).
+- `TwoFactor.SendOTP` (callback email OTP) · `OTPExpiresIn` (`time.Duration`, défaut `5m`).
+- `Passkey.Enabled` (`bool`, défaut `false`) · `RPID` (défaut hôte de `RPOrigins[0]`) · `RPName` (défaut `RPID`) · `RPOrigins` (défaut `TrustedOrigins`).
+
+### `SMS`, `PhoneLogin`, `MagicLink`, `Account` & `Hooks`
+- `SMS` : `Send` (active le SMS), `Channels` (`["sms"]`, option `"whatsapp"`), `CodeExpiresIn` (`10m`), `MaxPerUserPerHour` (`5`), `MaxPerPhonePerDay` (`10`).
+- `PhoneLogin` : `Enabled` (exige `SMS.Send`), `AutoSignUp` (`bool`), `CodeExpiresIn` (`5m`), `MaxPerIPPerHour` (`20`).
+- `MagicLink` : `Send` (active la feature), `ExpiresIn` (`15m`), `Cooldown` (`30s`), `AutoSignUp` (`bool`).
+- `Account` : `SendDeleteConfirmation` (optionnel), `DeleteTokenExpiresIn` (`1h`), `FreshSessionAge` (`10m`).
+- `Hooks` : `BeforeUserCreate`, `OnUserCreated`, `OnSessionCreated`, `BeforeUserDelete`, `OnUserDeleted`, `ExportData`.
+
 ## Endpoints (sous `/api/auth`)
 
 | Méthode | Route | Auth |
@@ -367,11 +424,11 @@ Hooks: authgo.Hooks{
 ## Sécurité intégrée
 
 - **Identifiants opaques (`qt.ID`)** : clés primaires et étrangères `bigint` en base, sérialisées en chaînes base58 de 11 caractères en JSON et URLs via `Config.IDKey` (pas d'énumération d'IDs).
-- **Mots de passe** : argon2id (paramètres OWASP), comparaison en temps constant, faux hash si l'email n'existe pas.
+- **Mots de passe** : argon2id (défauts OWASP `19 MiB, t=2, p=1`, personnalisables et bornés via `EmailAndPassword.Argon2`), comparaison en temps constant, faux hash si l'email n'existe pas. `EmailAndPassword.Disabled: true` désactive complètement la connexion/inscription par mot de passe.
 - **Sessions** : token aléatoire 256 bits, **seul son hash SHA-256 est en base** ; cookie HttpOnly, SameSite=Lax, Secure en https ; prolongation glissante ; ancienne session supprimée à la connexion. En mode bearer, aucun cookie n'est posé.
 - **CSRF / CORS** : les requêtes non-GET doivent venir d'une origine de confiance (ou n'avoir aucun cookie de session). Redirections (`callbackURL`, `redirectTo`) limitées aux origines de confiance.
 - **Reset / vérification** : tokens à usage unique, hashés, consommés atomiquement ; le reset révoque toutes les sessions. Pas d'énumération d'emails.
-- **OAuth** : PKCE (S256), `state` à usage unique hashé et **lié au navigateur par un cookie** (anti login-CSRF), 10 min. Un email non vérifié par le fournisseur ne lie jamais un compte existant ; si le compte existant n'avait jamais vérifié son email (squat possible), son mot de passe, ses sessions et ses tokens sont supprimés avant liaison. Les tokens du fournisseur ne sont pas conservés.
+- **OAuth** : PKCE (S256), `state` à usage unique hashé et **lié au navigateur par un cookie** (anti login-CSRF), 10 min. Client HTTP personnalisable via `OAuth.HTTPClient`. Un email non vérifié par le fournisseur ne lie jamais un compte existant ; si le compte existant n'avait jamais vérifié son email (squat possible), son mot de passe, ses sessions et ses tokens sont supprimés avant liaison. Par défaut, les tokens du fournisseur ne sont pas conservés (sauf `OAuth.StoreTokens: true`).
 - **ID token** (golang-jwt) : RS256 uniquement (pas de `none`, pas de HS256), expiration obligatoire, émetteur, audience, nonce.
 - **Retour Apple (`form_post`)** : seule exception à la règle CSRF (POST cross-site) ; protégé par le `state` à usage unique + le cookie de liaison, et la session n'est ouverte qu'au GET suivant, relié par un billet de 2 min à usage unique.
 - **Tokens du fournisseur** : chiffrés AES-256-GCM, liés au compte (données associées), jamais renvoyés par l'API ; révoqués chez le fournisseur au déliement ; rafraîchis une seule fois à la fois (bail en base).
@@ -379,7 +436,7 @@ Hooks: authgo.Hooks{
 - **2FA** : secret TOTP chiffré (AES-256-GCM) ; un code ne sert qu'une fois ; codes de secours hashés et à usage unique ; challenge de 10 min / 5 essais ; aucune session ni donnée utilisateur avant le code. Fail-closed : si `TwoFactor` est désactivé alors que des comptes l'utilisent, leur connexion est refusée, jamais contournée.
 - **Passkeys** : défi à usage unique (5 min), origine et rpId vérifiés, détection de clonage par compteur, user handle contrôlé.
 - **Lien magique / téléphone** : jeton et code hashés, usage unique (atomique), expiration, 5 essais pour un code, délai minimal entre deux envois, aucune énumération de comptes, anti-squat d'email, plafonds d'envoi en base (numéro, IP, utilisateur). La 2FA s'applique à ces connexions comme aux autres.
-- **Email, suppression, export** : mot de passe exigé s'il y en a un (sinon session récente) ; confirmation en deux temps via ton front (un scanner d'emails ne déclenche rien) ; liens de reset invalidés au changement d'email ; hook de refus avant toute suppression ; export sans aucun secret.
+- **Email, suppression, export** : mot de passe exigé s'il y en a un (ou TOTP si 2FA sans mot de passe ; session récente pour supprimer sans mot de passe/confirmation) ; confirmation en deux temps via ton front (un scanner d'emails ne déclenche rien) ; liens de reset invalidés au changement d'email ; hook de refus avant toute suppression ; export sans aucun secret.
 - **Rotation des clés** : chaque secret chiffré porte l'identifiant de sa clé, la rotation est idempotente et n'écrase jamais une écriture concurrente.
 - **Rate limit & lockout par compte** : limitation en mémoire bornée (ou via un `RateLimitConfig.Store` partagé type Redis) sur les endpoints sensibles, plus blocage temporaire par compte après échecs répétés (`AccountWindow` / `AccountMax`).
 

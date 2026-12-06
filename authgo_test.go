@@ -448,3 +448,35 @@ func TestCustomRateLimitStore(t *testing.T) {
 	spy.err = errors.New("redis down")
 	e.newClient().wantStatus(200, "POST", "/sign-in/email", map[string]string{"email": "spy@example.com", "password": pw})
 }
+
+func TestFlexibleConfig(t *testing.T) {
+	// EmailAndPassword.Disabled coupe les routes mot de passe tout en laissant MagicLink actif
+	customHTTP := &http.Client{Timeout: 3 * time.Second}
+	e := newEnv(t, func(c *Config) {
+		c.EmailAndPassword.Disabled = true
+		c.EmailAndPassword.Argon2 = Argon2Config{Memory: 8 * 1024, Time: 1, Threads: 1}
+		c.OAuth.HTTPClient = customHTTP
+		c.MagicLink = MagicLinkConfig{AutoSignUp: true, Send: func(context.Context, MagicLinkPayload) error { return nil }}
+	})
+	if e.auth.httpClient != customHTTP {
+		t.Fatal("OAuth.HTTPClient non utilisé")
+	}
+	if !strings.Contains(e.auth.dummyHash, "$m=8192,t=1,p=1$") {
+		t.Fatalf("Argon2 custom non appliqué : %s", e.auth.dummyHash)
+	}
+	e.c.wantCode("EMAIL_PASSWORD_UNAVAILABLE", "POST", "/sign-up/email", map[string]string{"name": "x", "email": "a@example.com", "password": pw})
+	e.c.wantCode("EMAIL_PASSWORD_UNAVAILABLE", "POST", "/sign-in/email", map[string]string{"email": "a@example.com", "password": pw})
+	e.c.wantCode("EMAIL_PASSWORD_UNAVAILABLE", "POST", "/request-password-reset", map[string]string{"email": "a@example.com"})
+	e.c.wantCode("EMAIL_PASSWORD_UNAVAILABLE", "POST", "/reset-password", map[string]string{"token": "tok", "newPassword": pw})
+	e.c.wantStatus(200, "POST", "/sign-in/magic-link", map[string]string{"email": "a@example.com"})
+
+	// Paramètres Argon2 hors bornes rejetés au démarrage
+	if _, err := New(Config{
+		DB:               e.pool,
+		IDKey:            []byte("test-id-key-16bytes!"),
+		BaseURL:          "http://localhost",
+		EmailAndPassword: EmailAndPasswordConfig{Argon2: Argon2Config{Memory: argonMaxMemory + 1}},
+	}); err == nil {
+		t.Fatal("Argon2 hors borne accepté")
+	}
+}

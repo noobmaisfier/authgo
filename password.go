@@ -12,23 +12,27 @@ import (
 
 // argon2id, paramètres minimum recommandés par l'OWASP (19 MiB, t=2, p=1).
 const (
-	argonTime    uint32 = 2
-	argonMemory  uint32 = 19 * 1024
-	argonThreads uint8  = 1
-	argonKeyLen  uint32 = 32
-	argonSaltLen        = 16
+	argonTime       uint32 = 2
+	argonMemory     uint32 = 19 * 1024
+	argonThreads    uint8  = 1
+	argonKeyLen     uint32 = 32
+	argonSaltLen           = 16
+	argonMaxMemory  uint32 = 512 * 1024
+	argonMaxTime    uint32 = 16
+	argonMaxThreads uint8  = 16
 )
 
 var b64 = base64.RawStdEncoding
 
-func hashPassword(pw string) (string, error) {
+func (a *Auth) hashPassword(pw string) (string, error) {
+	cfg := a.cfg.EmailAndPassword.Argon2
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key := argon2.IDKey([]byte(pw), salt, cfg.Time, cfg.Memory, cfg.Threads, argonKeyLen)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
-		argon2.Version, argonMemory, argonTime, argonThreads, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
+		argon2.Version, cfg.Memory, cfg.Time, cfg.Threads, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
 }
 
 func verifyPassword(pw, encoded string) bool {
@@ -41,7 +45,7 @@ func verifyPassword(pw, encoded string) bool {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
 		return false
 	}
-	if m == 0 || m > 512*1024 || t == 0 || t > 16 || p == 0 || p > 16 {
+	if m == 0 || m > argonMaxMemory || t == 0 || t > argonMaxTime || p == 0 || p > argonMaxThreads {
 		return false
 	}
 	salt, err := b64.DecodeString(parts[4])

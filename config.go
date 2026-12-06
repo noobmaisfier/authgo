@@ -138,8 +138,15 @@ type CookieConfig struct {
 }
 
 type EmailAndPasswordConfig struct {
+	// Disabled désactive l'inscription, la connexion et la réinitialisation par mot de passe
+	// (utile pour une app uniquement OAuth / Passkeys / MagicLink / Téléphone).
+	Disabled bool
+
 	MinPasswordLength int // défaut 8
 	MaxPasswordLength int // défaut 128
+
+	// Argon2 : paramètres Argon2id (défauts OWASP : 19 MiB, t=2, p=1 ; bornés).
+	Argon2 Argon2Config
 
 	// RequireEmailVerification : refuse la connexion tant que l'email n'est pas vérifié.
 	// Exige SendVerificationEmail.
@@ -165,6 +172,12 @@ type EmailAndPasswordConfig struct {
 	// Appelés en arrière-plan (goroutine) : ne bloquent pas la réponse HTTP.
 	SendResetPassword     func(ctx context.Context, m EmailPayload) error
 	SendVerificationEmail func(ctx context.Context, m EmailPayload) error
+}
+
+type Argon2Config struct {
+	Memory  uint32 // KiB (défaut 19*1024 = 19 MiB, max 512*1024)
+	Time    uint32 // itérations (défaut 2, max 16)
+	Threads uint8  // parallélisme (défaut 1, max 16)
 }
 
 // OTPMessage : code à usage unique à envoyer par email (ou SMS, si tu as le numéro de l'utilisateur).
@@ -344,6 +357,18 @@ func (c *Config) applyDefaults() error {
 	}
 	if ep.MaxPasswordLength <= 0 {
 		ep.MaxPasswordLength = 128
+	}
+	if ep.Argon2.Memory == 0 {
+		ep.Argon2.Memory = argonMemory
+	}
+	if ep.Argon2.Time == 0 {
+		ep.Argon2.Time = argonTime
+	}
+	if ep.Argon2.Threads == 0 {
+		ep.Argon2.Threads = argonThreads
+	}
+	if ep.Argon2.Memory > argonMaxMemory || ep.Argon2.Time > argonMaxTime || ep.Argon2.Threads > argonMaxThreads {
+		return fmt.Errorf("authgo: EmailAndPassword.Argon2 hors bornes (max m=%d, t=%d, p=%d)", argonMaxMemory, argonMaxTime, argonMaxThreads)
 	}
 	if ep.ResetPasswordTokenExpiresIn <= 0 {
 		ep.ResetPasswordTokenExpiresIn = time.Hour

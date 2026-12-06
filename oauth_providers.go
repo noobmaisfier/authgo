@@ -28,6 +28,8 @@ type OAuthConfig struct {
 	TokenEncryptionKey []byte
 	// PreviousTokenEncryptionKeys : anciennes clés pendant une rotation (voir TwoFactorConfig.PreviousEncryptionKeys).
 	PreviousTokenEncryptionKeys [][]byte
+	// HTTPClient : client HTTP optionnel pour les appels OAuth et JWKS (défaut : timeout 10 s).
+	HTTPClient *http.Client
 }
 
 // OAuthProfile est le profil normalisé renvoyé par un fournisseur.

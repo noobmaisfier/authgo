@@ -1,0 +1,253 @@
+# authgo — Full Reference
+
+Go 1.27+ · PostgreSQL (`pgx/v5`, `qlx` v1.6.0) · TypeScript Client (`authgo-client`)
+
+Pure-Go authentication library for PostgreSQL with standard `net/http` handlers, opaque hash-encoded IDs (`qt.ID` base58), Argon2id password hashing, dual cookie/bearer sessions, CSRF protection, OAuth 2.0 + PKCE + Apple `form_post` + native ID tokens, TOTP 2FA + backup codes + email/SMS OTP + trusted devices, WebAuthn Passkeys, Magic Link, Phone/SMS login, account lifecycle (email change, deletion, GDPR JSON export), encryption key rotation, bounded rate limiting + per-account lockout, and a typed TypeScript + React client.
+
+---
+
+## 1. Architecture & Core Concepts
+
+- **No framework lock-in**: `authgo.New(cfg)` returns `*authgo.Auth`, mounted via `auth.Mount(mux)` or `auth.Handler()`.
+- **PostgreSQL 16–19**: Uses `github.com/noobmaisfier/qlx` (`ids: string`) and `pgx/v5`. Primary/foreign keys are `bigint` in SQL and serialized as 11-char base58 strings (`UserID`, `SessionID`, `AccountID`, `PasskeyID`) via `Config.IDKey` (or `qt.SetIDKey`).
+- **Dual session transport**:
+  - **Cookie mode (web default)**: `HttpOnly`, `SameSite=Lax` (configurable), `Secure` + `__Secure-` prefix when `BaseURL` is `https://`. Protected by `Origin`/`Referer` CSRF checks.
+  - **Bearer mode (mobile / scripts / cross-site)**: Activated when client sends `X-Auth-Bearer: 1` (sets no cookies, returns `token` and `trustedDeviceToken` in JSON; subsequent calls send `Authorization: Bearer <token>` and optional `X-Auth-Trusted-Device`).
+- **Tokens**: All session tokens, verification tokens, password reset tokens, magic links, trusted device tokens, and backup codes are generated with `crypto/rand` and stored **SHA-256 hashed** (`token_hash`) only.
+- **Passwords**: Argon2id (OWASP default: `Memory=19*1024` KiB, `Time=2`, `Threads=1`, 16-byte salt), bounded verification (`max m=512 MiB, t=16, p=16`), constant-time comparison, and dummy hash equalization on unknown emails.
+- **Step-up authentication**: Sensitive account mutations (`checkStepUp`) require `password` when the account has a `credential` row, or a valid TOTP `code` when the account has no password and `twoFactorEnabled=true`.
+
+---
+
+## 2. Database Setup & Migrations
+
+Call `authgo.Migrate(ctx, pool)` at startup (idempotent) or apply the embedded SQL files in `migrations/` in order:
+
+1. `migrations/001_auth.sql` (`auth_users`, `auth_sessions`, `auth_accounts`, `auth_verifications`)
+2. `migrations/002_oauth.sql` (`auth_oauth_states`)
+3. `migrations/003_two_factor.sql` (`auth_two_factor`, `auth_users.two_factor_enabled`)
+4. `migrations/004_passkeys.sql` (`auth_passkeys`, `auth_webauthn_challenges`)
+5. `migrations/005_oauth_extras.sql` (encrypted OAuth tokens + `auth_oauth_tickets`)
+6. `migrations/006_phone_and_leases.sql` (`auth_users.phone_number`, `auth_sms_log`, `auth_phone_codes`, OAuth refresh leases)
+7. `migrations/007_account_lifecycle.sql` (`auth_users.email` nullable, `auth_magic_links`)
+
+Expired tokens, challenges, states, sessions, and old SMS logs (> 48h) are purged via `auth.Cleanup(ctx)` or `auth.StartCleanup(ctx, every)`.
+
+---
+
+## 3. Go Server Configuration (`authgo.Config`)
+
+```go
+type DB interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+```
+
+### Root `Config`
+- `DB DB` (**required**): `*pgxpool.Pool`, `*pgx.Conn`, or `pgx.Tx`.
+- `IDKey []byte` (**required** unless `qt.SetIDKey` was already called): `>= 16` bytes persistent key for `qt.ID` hashing. Changing it invalidates all serialized IDs.
+- `BaseURL string` (**required**): Absolute API URL (e.g. `"https://api.example.com"`).
+- `BasePath string`: Mount prefix, default `"/api/auth"`.
+- `TrustedOrigins []string`: Allowed front origins for CORS, CSRF `Origin`/`Referer` verification, and redirect targets (`callbackURL`, `errorCallbackURL`, `newUserCallbackURL`, `redirectTo`). `BaseURL`'s origin is always trusted.
+- `TrustProxyHeaders bool`: Default `false`. Enables reading `X-Real-IP` (valid IP) then `X-Forwarded-For` from the right. Only enable behind trusted reverse proxy/CDN.
+- `TrustedProxyCount int`: Default `1` when `TrustProxyHeaders=true`. Number of trusted proxy hops to skip from the right of `X-Forwarded-For` (prevents client-spoofed prefix bypass).
+- `Logger *slog.Logger`: Default `slog.Default()`.
+
+### `SessionConfig` & `CookieConfig`
+- `Session.ExpiresIn time.Duration`: Default `7 * 24 * time.Hour`.
+- `Session.UpdateAge time.Duration`: Sliding renewal interval, default `24 * time.Hour`.
+- `Cookie.Name string`: Default `"auth_session"` (prefixed `__Secure-` over `https`).
+- `Cookie.Domain string`: Optional cookie domain (e.g. `".example.com"`).
+- `Cookie.SameSite http.SameSite`: Default `http.SameSiteLaxMode`. `http.SameSiteNoneMode` requires `BaseURL` with `https`.
+
+### `EmailAndPasswordConfig`
+- `Disabled bool`: Default `false`. When `true`, `/sign-up/email`, `/sign-in/email`, `/change-password`, `/request-password-reset`, `/reset-password` return `503 EMAIL_PASSWORD_UNAVAILABLE`.
+- `MinPasswordLength int`: Default `8`.
+- `MaxPasswordLength int`: Default `128`.
+- `Argon2 Argon2Config`:
+  - `Memory uint32`: KiB, default `19*1024` (max `512*1024`).
+  - `Time uint32`: iterations, default `2` (max `16`).
+  - `Threads uint8`: parallelism, default `1` (max `16`).
+- `RequireEmailVerification bool`: Blocks sign-in until email is verified (requires `SendVerificationEmail`).
+- `SendVerificationOnSignUp bool`: Sends verification email on sign-up (implicit if `RequireEmailVerification`).
+- `DisableAutoSignIn bool`: Do not create a session on `/sign-up/email`.
+- `ResetPasswordTokenExpiresIn time.Duration`: Default `1h`.
+- `VerificationTokenExpiresIn time.Duration`: Default `24h`.
+- `ChangeEmailTokenExpiresIn time.Duration`: Default `1h`.
+- `SendResetPassword func(ctx context.Context, m EmailPayload) error`
+- `SendVerificationEmail func(ctx context.Context, m EmailPayload) error`
+- `SendChangeEmailVerification func(ctx context.Context, m ChangeEmailPayload) error`
+- `SendEmailChangedNotice func(ctx context.Context, m EmailChangedPayload) error`
+
+### `RateLimitConfig` & `RateLimitStore`
+```go
+type RateLimitStore interface {
+	Allow(ctx context.Context, key string, max int, window time.Duration) (allowed bool, err error)
+	Blocked(ctx context.Context, key string, max int, window time.Duration) (blocked bool, err error)
+	Reset(ctx context.Context, key string) error
+}
+```
+- `Disabled bool`: Disables IP and per-account rate limiting.
+- `Window time.Duration`: Default `1 * time.Minute` (per `IP|path`).
+- `Max int`: Default `10` requests per window.
+- `AccountWindow time.Duration`: Default `15 * time.Minute` (lockout window on failures).
+- `AccountMax int`: Default `10` failed attempts (`signIn`, `changePassword`, `verifyTOTP`) before `429 TOO_MANY_REQUESTS`.
+- `Store RateLimitStore`: Optional shared store (e.g. Redis) for multi-instance deployments. If `nil`, uses a bounded in-memory store (`max 100,000` keys). Store errors fail-open with a logged warning.
+
+### `OAuthConfig` & Provider Helpers
+- `Providers []OAuthProvider`: Built-ins:
+  - `authgo.Google(clientID, clientSecret)` (supports `.WithAudiences(iosOrAndroidIDs...)`)
+  - `authgo.GitHub(clientID, clientSecret)`
+  - `authgo.Apple(bundleIDs...)` (native iOS/macOS ID token flow)
+  - `authgo.AppleWeb(servicesID, teamID, keyID, privateKeyPEM)` (web `form_post` flow; requires `https` or localhost)
+- `StoreTokens bool`: Encrypts provider `access_token` and `refresh_token` with AES-256-GCM.
+- `TokenEncryptionKey []byte`: Exact 32 bytes (required when `StoreTokens=true`).
+- `PreviousTokenEncryptionKeys [][]byte`: Old 32-byte keys kept readable during rotation.
+- `HTTPClient *http.Client`: Optional client for token exchanges, profile fetches, JWKS, and revocations (default `Timeout: 10s`).
+
+### `TwoFactorConfig`
+- `Enabled bool`: Fail-closed — disabling while users have 2FA blocks their sign-in (`TWO_FACTOR_UNAVAILABLE`).
+- `Issuer string`: Default hostname of `BaseURL`.
+- `EncryptionKey []byte`: Exact 32 bytes (AES-256-GCM for TOTP secrets, required when `Enabled=true`).
+- `PreviousEncryptionKeys [][]byte`: Old 32-byte keys for zero-downtime rotation.
+- `TrustDeviceExpiresIn time.Duration`: Default `30 * 24h`.
+- `DisableTrustedDevices bool`: Always require 2FA code.
+- `SendOTP func(ctx context.Context, m OTPMessage) error`: Optional email 6-digit recovery OTP.
+- `OTPExpiresIn time.Duration`: Default `5m`.
+
+### `PasskeyConfig`
+- `Enabled bool`
+- `RPOrigins []string`: Defaults to `TrustedOrigins` (required if `TrustedOrigins` empty).
+- `RPID string`: Default hostname of `RPOrigins[0]` (cannot be changed later without invalidating passkeys).
+- `RPName string`: Default `RPID`.
+
+### `SMSConfig`, `PhoneLoginConfig`, `MagicLinkConfig`, `AccountConfig`
+- `SMS`: `Send func(ctx context.Context, m SMSMessage) error` (enables SMS), `Channels []string` (default `["sms"]`, optionally `"whatsapp"`), `CodeExpiresIn` (`10m`), `MaxPerUserPerHour` (`5`), `MaxPerPhonePerDay` (`10`).
+- `PhoneLogin`: `Enabled bool` (requires `SMS.Send`), `AutoSignUp bool`, `CodeExpiresIn` (`5m`), `MaxPerIPPerHour` (`20`).
+- `MagicLink`: `Send func(ctx context.Context, m MagicLinkPayload) error` (enables magic links), `ExpiresIn` (`15m`), `Cooldown` (`30s`), `AutoSignUp bool`.
+- `Account`: `SendDeleteConfirmation func(ctx context.Context, m DeleteAccountPayload) error`, `DeleteTokenExpiresIn` (`1h`), `FreshSessionAge` (`10m`, required to delete passwordless account without confirmation email).
+
+### `Hooks`
+- `BeforeUserCreate func(ctx context.Context, d UserDraft) error`: Return `authgo.NewError(status, code, msg)` to veto user creation across all methods (`email`, `oauth:{id}`, `phone`, `magic-link`).
+- `OnUserCreated func(ctx context.Context, u User) error`: Logged on error, does not rollback creation.
+- `OnSessionCreated func(ctx context.Context, e SessionEvent) error`: Logged on error.
+- `BeforeUserDelete func(ctx context.Context, u User) error`: Veto account deletion.
+- `OnUserDeleted func(ctx context.Context, u User) error`: Clean up app data after cascade delete.
+- `ExportData func(ctx context.Context, userID UserID) (map[string]any, error)`: Populates `"app"` key in `UserExport`.
+
+---
+
+## 4. Go Server Methods & Functions
+
+- `authgo.New(cfg Config) (*Auth, error)`
+- `authgo.Migrate(ctx context.Context, db DB) error`
+- `authgo.NewError(status int, code, message string) *Error`
+- `authgo.FromContext(ctx context.Context) *SessionData`
+- `(a *Auth) Handler() http.Handler`
+- `(a *Auth) Mount(mux *http.ServeMux)`
+- `(a *Auth) Middleware(next http.Handler) http.Handler` — injects `*SessionData` if authenticated, continues even if unauthenticated.
+- `(a *Auth) RequireAuth(next http.Handler) http.Handler` — returns `401 UNAUTHORIZED` if unauthenticated.
+- `(a *Auth) GetSession(w http.ResponseWriter, r *http.Request) (*SessionData, error)`
+- `(a *Auth) Cleanup(ctx context.Context) error` / `(a *Auth) StartCleanup(ctx context.Context, every time.Duration)`
+- `(a *Auth) OAuthAccessToken(ctx context.Context, userID UserID, providerID string) (OAuthToken, error)` — auto-refreshes with distributed DB lease.
+- `(a *Auth) RevokeOAuthAccess(ctx context.Context, userID UserID, providerID string) (bool, error)`
+- `(a *Auth) DeleteUser(ctx context.Context, userID UserID) error` — admin deletion (runs hooks + revokes provider tokens).
+- `(a *Auth) ExportUserData(ctx context.Context, userID UserID) (UserExport, error)` — zero secrets.
+- `(a *Auth) RotateEncryptionKeys(ctx context.Context) (RotationReport, error)` — idempotent, resumable, zero-downtime key rotation.
+
+---
+
+## 5. HTTP Endpoints (mounted under `BasePath`, default `/api/auth`)
+
+Every mutating endpoint checks CSRF origin (or bearer without auth cookies), returns JSON with `Content-Type: application/json; charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and errors as `{"code": "...", "message": "..."}`.
+
+- **Email / Password**:
+  - `POST /sign-up/email` `{name, email, password, callbackURL?}` (limited)
+  - `POST /sign-in/email` `{email, password}` → `AuthResponse` or `{twoFactorRequired: true, twoFactorToken?}` (limited + account lockout)
+  - `POST /change-password` `{currentPassword, newPassword, revokeOtherSessions?}` (auth, limited + account lockout, always revokes `trusted_device`)
+  - `POST /request-password-reset` `{email, redirectTo?}` (limited)
+  - `POST /reset-password` `{token, newPassword}` (limited, revokes all sessions & `trusted_device`)
+  - `POST /send-verification-email` `{email, callbackURL?}` (limited)
+  - `GET /verify-email?token=...&callbackURL=...` (limited)
+- **Sessions & User**:
+  - `GET /get-session` → `{session, user} | null`
+  - `POST /sign-out`
+  - `GET /list-sessions` (auth)
+  - `POST /revoke-session` `{id}` (auth)
+  - `POST /revoke-other-sessions` (auth)
+  - `POST /update-user` `{name?, image?}` (auth; `image` must be `http(s)` or `""`)
+- **OAuth & Accounts**:
+  - `POST /sign-in/oauth` `{provider, callbackURL?, errorCallbackURL?, newUserCallbackURL?}` → `{url}` (limited)
+  - `GET /oauth/callback/{provider}` / `POST /oauth/callback/{provider}` (`form_post`) / `GET /oauth/callback/{provider}/complete` (limited)
+  - `POST /sign-in/oauth/id-token` `{provider, idToken, nonce?, name?}` (limited)
+  - `POST /link-oauth` `{provider, callbackURL?, errorCallbackURL?, password?, code?}` (auth, step-up, limited)
+  - `POST /link-oauth/id-token` `{provider, idToken, nonce?, name?, password?, code?}` (auth, step-up, limited)
+  - `GET /list-accounts` (auth)
+  - `POST /unlink-account` `{id, password?, code?}` (auth, step-up, limited, guards last login method)
+- **Two-Factor (2FA)**:
+  - `POST /two-factor/enable` `{password?}` → `{totpURI, secret, backupCodes}` (auth, step-up, limited)
+  - `POST /two-factor/confirm` `{code}` (auth, limited)
+  - `POST /two-factor/disable` `{password?, code?}` (auth, password or TOTP required, limited)
+  - `POST /two-factor/regenerate-backup-codes` `{password?, code?}` (auth, step-up, limited)
+  - `POST /two-factor/send-otp` `{twoFactorToken?, channel?}` (limited)
+  - `POST /two-factor/verify` `{code, backup?, otp?, trustDevice?, twoFactorToken?}` (limited + challenge max 5 attempts + account lockout on TOTP)
+- **Passkeys (WebAuthn)**:
+  - `POST /passkey/register/begin` `{name?, password?, code?}` (auth, step-up, limited)
+  - `POST /passkey/register/finish` `{challengeId, credential}` (auth, limited)
+  - `POST /passkey/login/begin` `{}` (limited)
+  - `POST /passkey/login/finish` `{challengeId, credential}` (limited)
+  - `GET /passkey/list` (auth)
+  - `POST /passkey/rename` `{id, name, password?, code?}` (auth, step-up, limited)
+  - `POST /passkey/delete` `{id, password?, code?}` (auth, step-up, limited, guards last login method)
+- **Phone & Passwordless**:
+  - `POST /phone/send-code` `{phone, channel?, password?, code?}` (auth, step-up, limited)
+  - `POST /phone/verify` `{code}` (auth, limited, max 5 attempts)
+  - `POST /phone/remove` `{password?, code?}` (auth, step-up, limited, guards last login method)
+  - `POST /sign-in/magic-link` `{email, name?, callbackURL?}` (limited)
+  - `POST /magic-link/verify` `{token}` (limited)
+  - `POST /sign-in/phone/send-code` `{phone, channel?}` (limited, IP/hour + phone/day caps)
+  - `POST /sign-in/phone/verify` `{phone, code}` (limited, max 5 attempts)
+- **Account Lifecycle**:
+  - `POST /change-email` `{newEmail, password?, code?, callbackURL?}` (auth, step-up, limited)
+  - `POST /change-email/confirm` `{token}` (limited)
+  - `POST /delete-account` `{password?, code?, callbackURL?}` (auth, step-up, limited)
+  - `POST /delete-account/confirm` `{token}` (limited)
+  - `POST /export-data` `{password?, code?}` (auth, step-up, limited)
+
+---
+
+## 6. TypeScript Client (`authgo-client` & `authgo-client/react`)
+
+```ts
+import { createAuthClient } from "authgo-client";
+import { useSession } from "authgo-client/react";
+
+const authClient = createAuthClient({
+  baseURL: "https://api.example.com",
+  basePath: "/api/auth", // default
+  mode: "cookie",        // "cookie" (default) | "bearer"
+});
+```
+
+- All methods return `Promise<Result<T>>` where `Result<T> = { data: T; error: null } | { data: null; error: AuthError }` (never throws on HTTP/network error).
+- Namespaces on `authClient`:
+  - `signUp.email`, `signIn.email`, `signIn.idToken`, `signIn.magicLink`, `signIn.phone.{sendCode, verify}`, `signIn.passkey`, `signIn.oauth`
+  - `magicLink.verify`
+  - `passkey.{register, list, rename, delete}`
+  - `twoFactor.{enable, confirm, disable, regenerateBackupCodes, verify, sendOtp}`
+  - `phone.{sendCode, verify, remove}`
+  - `linkOAuth`, `linkIdToken`, `listAccounts`, `unlinkAccount`
+  - `signOut`, `getSession`, `listSessions`, `revokeSession`, `revokeOtherSessions`, `changePassword`, `updateUser`, `requestPasswordReset`, `resetPassword`, `sendVerificationEmail`, `verifyEmail`, `changeEmail`, `confirmEmailChange`, `deleteAccount`, `confirmDeleteAccount`, `exportData`
+  - `session.{get, subscribe, refresh, ensureLoaded}` and React hook `useSession(authClient)` -> `{ data, error, isPending, refetch }`.
+
+---
+
+## 7. Production & Security Checklist
+
+1. **Persist `Config.IDKey`** (>= 16 bytes) and encryption keys (`TwoFactor.EncryptionKey`, `OAuth.TokenEncryptionKey`, exact 32 bytes) in a secret manager, outside PostgreSQL.
+2. **Proxy / CDN**: Only set `TrustProxyHeaders: true` behind trusted proxies/CDN, configure `TrustedProxyCount` accurately, bypass CDN cache on `/api/auth/*`, and enforce edge rate limiting before Argon2id (`~19 MiB` / hash).
+3. **Multi-instance rate limit**: Provide a Redis/DB-backed `RateLimitConfig.Store` so IP limits and per-account lockouts synchronize across replicas.
+4. **Cleanup**: Run `auth.StartCleanup(ctx, time.Hour)` (or periodic `auth.Cleanup(ctx)`).
+5. **Key rotation**: Put the new 32-byte key in `EncryptionKey`, append the old key to `PreviousEncryptionKeys`, deploy, run `auth.RotateEncryptionKeys(ctx)` until `rep.Done() == true`, then remove the old key.

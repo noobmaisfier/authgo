@@ -58,6 +58,11 @@ func New(cfg Config) (*Auth, error) {
 		rlStore = newMemRateLimitStore()
 	}
 
+	httpClient := cfg.OAuth.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 10 * time.Second}
+	}
+
 	a := &Auth{
 		cfg:        cfg,
 		db:         cfg.DB,
@@ -71,7 +76,7 @@ func New(cfg Config) (*Auth, error) {
 		secure:     secure,
 
 		oauth:      map[string]OAuthProvider{},
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: httpClient,
 	}
 	a.oauthCookieName = "auth_oauth_state"
 	if secure {
@@ -99,7 +104,7 @@ func New(cfg Config) (*Auth, error) {
 		}
 	}
 
-	hash, err := hashPassword("authgo-dummy-password")
+	hash, err := a.hashPassword("authgo-dummy-password")
 	if err != nil {
 		return nil, err
 	}

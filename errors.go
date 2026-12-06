@@ -64,6 +64,7 @@ var (
 	ErrOAuthTokenUnavailable     = newError(http.StatusBadRequest, "OAUTH_TOKEN_UNAVAILABLE", "Aucun token valide pour ce fournisseur : l'utilisateur doit se reconnecter")
 	ErrSMSUnavailable            = newError(http.StatusServiceUnavailable, "SMS_UNAVAILABLE", "L'envoi de SMS n'est pas activé")
 	ErrSMSRateLimited            = newError(http.StatusTooManyRequests, "SMS_RATE_LIMITED", "Trop de SMS envoyés, réessaie plus tard")
+	ErrEmailPasswordUnavailable  = newError(http.StatusServiceUnavailable, "EMAIL_PASSWORD_UNAVAILABLE", "La connexion par email et mot de passe n'est pas activée")
 	ErrInvalidPhone              = newError(http.StatusBadRequest, "INVALID_PHONE", "Numéro invalide : utilise le format international, ex. +221771234567")
 	ErrInvalidPhoneCode          = newError(http.StatusBadRequest, "INVALID_PHONE_CODE", "Code incorrect, expiré ou trop d'essais")
 	ErrPhoneInUse                = newError(http.StatusConflict, "PHONE_IN_USE", "Ce numéro est déjà utilisé par un autre compte")

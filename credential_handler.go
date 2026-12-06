@@ -8,7 +8,17 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func (a *Auth) requireEmailPassword() error {
+	if a.cfg.EmailAndPassword.Disabled {
+		return ErrEmailPasswordUnavailable
+	}
+	return nil
+}
+
 func (a *Auth) handleSignUp(w http.ResponseWriter, r *http.Request) error {
+	if err := a.requireEmailPassword(); err != nil {
+		return err
+	}
 	var req signUpRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
@@ -40,6 +50,9 @@ func (a *Auth) handleSignUp(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *Auth) handleSignIn(w http.ResponseWriter, r *http.Request) error {
+	if err := a.requireEmailPassword(); err != nil {
+		return err
+	}
 	var req signInRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
@@ -67,6 +80,9 @@ func (a *Auth) handleSignIn(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *Auth) handleChangePassword(w http.ResponseWriter, r *http.Request) error {
+	if err := a.requireEmailPassword(); err != nil {
+		return err
+	}
 	sd, err := a.requireSession(w, r)
 	if err != nil {
 		return err
@@ -83,6 +99,9 @@ func (a *Auth) handleChangePassword(w http.ResponseWriter, r *http.Request) erro
 }
 
 func (a *Auth) handleRequestPasswordReset(w http.ResponseWriter, r *http.Request) error {
+	if err := a.requireEmailPassword(); err != nil {
+		return err
+	}
 	var req requestPasswordResetRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
@@ -95,6 +114,9 @@ func (a *Auth) handleRequestPasswordReset(w http.ResponseWriter, r *http.Request
 }
 
 func (a *Auth) handleResetPassword(w http.ResponseWriter, r *http.Request) error {
+	if err := a.requireEmailPassword(); err != nil {
+		return err
+	}
 	var req resetPasswordRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
