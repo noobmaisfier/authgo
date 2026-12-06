@@ -8,7 +8,26 @@ import (
 	"github.com/noobmaisfier/authgo/db"
 	q "github.com/noobmaisfier/qlx"
 	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/pgxexec"
 	"github.com/noobmaisfier/qlx/qt"
+)
+
+var (
+	pOAuthProviderID = q.NewParam[string]()
+
+	qAccountTokens = func() pgxexec.Static2[storedTokensRow, UserID, string] {
+		acc := db.AuthAccounts
+		return pgxexec.NewStatic2[storedTokensRow](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("account_tokens",
+				q.Select(acc.AccountID, acc.AccessTokenEnc, acc.RefreshTokenEnc, acc.AccessTokenExpiresAt, acc.Scope).
+					From(acc).
+					Where(acc.UserID.EqX(pUserID), acc.ProviderID.EqX(pOAuthProviderID)).
+					OrderBy(acc.UpdatedAt.Desc()).
+					Limit(1)),
+			pUserID, pOAuthProviderID,
+		)
+	}()
 )
 
 //qlx:row
@@ -245,13 +264,7 @@ type storedTokens struct {
 
 // dbAccountTokens : pgx.ErrNoRows si l'utilisateur n'a pas de compte chez ce fournisseur.
 func (a *Auth) dbAccountTokens(ctx context.Context, userID UserID, providerID string) (storedTokens, error) {
-	acc := db.AuthAccounts
-	row, err := queryOne[storedTokensRow](ctx, a.db, a.dialect,
-		q.Select(acc.AccountID, acc.AccessTokenEnc, acc.RefreshTokenEnc, acc.AccessTokenExpiresAt, acc.Scope).
-			From(acc).
-			Where(acc.UserID.Eq(userID), acc.ProviderID.Eq(providerID)).
-			OrderBy(acc.UpdatedAt.Desc()).
-			Limit(1))
+	row, err := qAccountTokens.One(ctx, a.db, userID, providerID)
 	if err != nil {
 		return storedTokens{}, err
 	}

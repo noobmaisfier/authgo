@@ -7,7 +7,33 @@ import (
 	"github.com/noobmaisfier/authgo/db"
 	q "github.com/noobmaisfier/qlx"
 	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/pgxexec"
 	"github.com/noobmaisfier/qlx/qt"
+)
+
+var (
+	pUserNullEmail = q.NewParam[qt.Null[string]]()
+	pUserID        = q.NewParam[UserID]()
+
+	qUserByEmail = func() pgxexec.Static1[userRow, qt.Null[string]] {
+		u := db.AuthUsers
+		return pgxexec.NewStatic1[userRow](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("user_by_email",
+				q.Select(userSelectCols(u)...).From(u).Where(u.Email.EqX(pUserNullEmail))),
+			pUserNullEmail,
+		)
+	}()
+
+	qUserByID = func() pgxexec.Static1[userRow, UserID] {
+		u := db.AuthUsers
+		return pgxexec.NewStatic1[userRow](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("user_by_id",
+				q.Select(userSelectCols(u)...).From(u).Where(u.ID.EqX(pUserID))),
+			pUserID,
+		)
+	}()
 )
 
 //qlx:row
@@ -52,9 +78,7 @@ func userReturningCols(u db.AuthUsersT) []q.ReturningItem {
 }
 
 func (a *Auth) dbUserByEmail(ctx context.Context, email string) (User, error) {
-	u := db.AuthUsers
-	row, err := queryOne[userRow](ctx, a.db, a.dialect,
-		q.Select(userSelectCols(u)...).From(u).Where(u.Email.Eq(qt.Some(email))))
+	row, err := qUserByEmail.One(ctx, a.db, qt.Some(email))
 	if err != nil {
 		return User{}, err
 	}
@@ -62,9 +86,7 @@ func (a *Auth) dbUserByEmail(ctx context.Context, email string) (User, error) {
 }
 
 func (a *Auth) dbUserByID(ctx context.Context, id UserID) (User, error) {
-	u := db.AuthUsers
-	row, err := queryOne[userRow](ctx, a.db, a.dialect,
-		q.Select(userSelectCols(u)...).From(u).Where(u.ID.Eq(id)))
+	row, err := qUserByID.One(ctx, a.db, id)
 	if err != nil {
 		return User{}, err
 	}

@@ -7,7 +7,55 @@ import (
 	"github.com/noobmaisfier/authgo/db"
 	q "github.com/noobmaisfier/qlx"
 	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/pgxexec"
 	"github.com/noobmaisfier/qlx/qt"
+)
+
+var (
+	pSessionTokenHash = q.NewParam[string]()
+	pSessionID        = q.NewParam[SessionID]()
+	pSessionExpiresAt = q.NewParam[time.Time]()
+
+	qSessionByTokenHash = func() pgxexec.Static1[sessionWithUserRow, string] {
+		s := db.AuthSessions.As("s")
+		u := db.AuthUsers.As("u")
+		return pgxexec.NewStatic1[sessionWithUserRow](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("session_by_token_hash",
+				q.Select(
+					s.ID, s.UserID, s.ExpiresAt, s.IPAddress, s.UserAgent, s.CreatedAt, s.UpdatedAt,
+					u.ID.As("uid"), u.Name, u.Email, u.EmailVerified, u.Image,
+					u.CreatedAt.As("u_created_at"), u.UpdatedAt.As("u_updated_at"),
+					u.TwoFactorEnabled, u.PhoneNumber,
+				).
+					From(s).
+					Join(u).On(u.ID.EqX(s.UserID)).
+					Where(s.TokenHash.EqX(pSessionTokenHash))),
+			pSessionTokenHash,
+		)
+	}()
+
+	qTouchSession = func() pgxexec.Static2[struct{}, time.Time, SessionID] {
+		s := db.AuthSessions
+		return pgxexec.NewStatic2[struct{}](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("touch_session",
+				q.Update(s).
+					Set(s.ExpiresAt.ToX(pSessionExpiresAt), s.UpdatedAt.ToX(pg.Now())).
+					Where(s.ID.EqX(pSessionID))),
+			pSessionExpiresAt, pSessionID,
+		)
+	}()
+
+	qDeleteSessionByHash = func() pgxexec.Static1[struct{}, string] {
+		s := db.AuthSessions
+		return pgxexec.NewStatic1[struct{}](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("delete_session_by_hash",
+				q.DeleteFrom(s).Where(s.TokenHash.EqX(pSessionTokenHash))),
+			pSessionTokenHash,
+		)
+	}()
 )
 
 //qlx:row
@@ -73,16 +121,7 @@ func (a *Auth) dbInsertSession(ctx context.Context, s *Session, tokenHash string
 }
 
 func (a *Auth) dbSessionByTokenHash(ctx context.Context, hash string) (*SessionData, error) {
-	s := db.AuthSessions.As("s")
-	u := db.AuthUsers.As("u")
-	row, err := queryOne[sessionWithUserRow](ctx, a.db, a.dialect,
-		q.Select(
-			s.ID, s.UserID, s.ExpiresAt, s.IPAddress, s.UserAgent, s.CreatedAt, s.UpdatedAt,
-			u.ID, u.Name, u.Email, u.EmailVerified, u.Image, u.CreatedAt, u.UpdatedAt, u.TwoFactorEnabled, u.PhoneNumber,
-		).
-			From(s).
-			Join(u).On(u.ID.EqX(s.UserID)).
-			Where(s.TokenHash.Eq(hash)))
+	row, err := qSessionByTokenHash.One(ctx, a.db, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -111,17 +150,12 @@ func (a *Auth) dbSessionByTokenHash(ctx context.Context, hash string) (*SessionD
 }
 
 func (a *Auth) dbTouchSession(ctx context.Context, id SessionID, expiresAt time.Time) error {
-	s := db.AuthSessions
-	_, err := a.exec(ctx,
-		q.Update(s).
-			Set(s.ExpiresAt.To(expiresAt), s.UpdatedAt.ToX(pg.Now())).
-			Where(s.ID.Eq(id)))
+	_, err := qTouchSession.Exec(ctx, a.db, expiresAt, id)
 	return err
 }
 
 func (a *Auth) dbDeleteSessionByHash(ctx context.Context, hash string) error {
-	s := db.AuthSessions
-	_, err := a.exec(ctx, q.DeleteFrom(s).Where(s.TokenHash.Eq(hash)))
+	_, err := qDeleteSessionByHash.Exec(ctx, a.db, hash)
 	return err
 }
 

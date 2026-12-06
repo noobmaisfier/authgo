@@ -8,6 +8,28 @@ import (
 	"github.com/noobmaisfier/authgo/db"
 	q "github.com/noobmaisfier/qlx"
 	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/pgxexec"
+)
+
+var (
+	pTrustedTokenHash = q.NewParam[string]()
+
+	qIsTrustedDevice = func() pgxexec.Static2[bool, string, UserID] {
+		v := db.AuthVerifications
+		return pgxexec.NewStatic2[bool](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("is_trusted_device",
+				q.Select(q.Test(q.Exists(
+					q.Select(q.Val(1)).From(v).Where(
+						v.TokenHash.EqX(pTrustedTokenHash),
+						v.Kind.Eq(kindTrustedDevice),
+						v.UserID.EqX(pUserID),
+						v.ExpiresAt.GtX(pg.Now()),
+					),
+				)))),
+			pTrustedTokenHash, pUserID,
+		)
+	}()
 )
 
 const twoFactorMaxAttempts = 5
@@ -134,16 +156,7 @@ func (a *Auth) dbAttemptTwoFactorChallenge(ctx context.Context, tokenHash string
 
 // dbIsTrustedDevice : ce jeton est-il un appareil de confiance valide de cet utilisateur ?
 func (a *Auth) dbIsTrustedDevice(ctx context.Context, userID UserID, tokenHash string) (bool, error) {
-	v := db.AuthVerifications
-	return queryOne[bool](ctx, a.db, a.dialect,
-		q.Select(q.Test(q.Exists(
-			q.Select(q.Val(1)).From(v).Where(
-				v.TokenHash.Eq(tokenHash),
-				v.Kind.Eq(kindTrustedDevice),
-				v.UserID.Eq(userID),
-				v.ExpiresAt.GtX(pg.Now()),
-			),
-		))))
+	return qIsTrustedDevice.One(ctx, a.db, tokenHash, userID)
 }
 
 // dbChallengeUser : utilisateur d'un challenge 2FA valide, sans compter de tentative.

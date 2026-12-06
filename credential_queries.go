@@ -8,7 +8,39 @@ import (
 	"github.com/noobmaisfier/authgo/db"
 	q "github.com/noobmaisfier/qlx"
 	"github.com/noobmaisfier/qlx/pg"
+	"github.com/noobmaisfier/qlx/pgxexec"
 	"github.com/noobmaisfier/qlx/qt"
+)
+
+var (
+	qCredentialByEmail = func() pgxexec.Static1[userWithHashRow, qt.Null[string]] {
+		u := db.AuthUsers.As("u")
+		acc := db.AuthAccounts.As("a")
+		return pgxexec.NewStatic1[userWithHashRow](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("credential_by_email",
+				q.Select(
+					u.ID, u.Name, u.Email, u.EmailVerified, u.Image, u.CreatedAt, u.UpdatedAt, u.TwoFactorEnabled, u.PhoneNumber,
+					q.Coalesce(acc.PasswordHash, ""),
+				).
+					From(u).
+					Join(acc).On(q.And(acc.UserID.EqX(u.ID), acc.ProviderID.Eq("credential"))).
+					Where(u.Email.EqX(pUserNullEmail))),
+			pUserNullEmail,
+		)
+	}()
+
+	qCredentialHash = func() pgxexec.Static1[string, UserID] {
+		acc := db.AuthAccounts
+		return pgxexec.NewStatic1[string](
+			q.Dialect{Version: q.PG18},
+			q.Tagged("credential_hash",
+				q.Select(q.Coalesce(acc.PasswordHash, "")).
+					From(acc).
+					Where(acc.UserID.EqX(pUserID), acc.ProviderID.Eq("credential"))),
+			pUserID,
+		)
+	}()
 )
 
 //qlx:row
@@ -71,16 +103,7 @@ func (a *Auth) dbInsertUserWithPassword(ctx context.Context, name, email, passwo
 // dbCredentialByEmail renvoie l'utilisateur et son hash. pgx.ErrNoRows si l'email n'existe pas
 // ou n'a pas de compte email+mot de passe.
 func (a *Auth) dbCredentialByEmail(ctx context.Context, email string) (User, string, error) {
-	u := db.AuthUsers.As("u")
-	acc := db.AuthAccounts.As("a")
-	row, err := queryOne[userWithHashRow](ctx, a.db, a.dialect,
-		q.Select(
-			u.ID, u.Name, u.Email, u.EmailVerified, u.Image, u.CreatedAt, u.UpdatedAt, u.TwoFactorEnabled, u.PhoneNumber,
-			q.Coalesce(acc.PasswordHash, ""),
-		).
-			From(u).
-			Join(acc).On(q.And(acc.UserID.EqX(u.ID), acc.ProviderID.Eq("credential"))).
-			Where(u.Email.Eq(qt.Some(email))))
+	row, err := qCredentialByEmail.One(ctx, a.db, qt.Some(email))
 	if err != nil {
 		return User{}, "", err
 	}
@@ -88,11 +111,7 @@ func (a *Auth) dbCredentialByEmail(ctx context.Context, email string) (User, str
 }
 
 func (a *Auth) dbCredentialHash(ctx context.Context, userID UserID) (string, error) {
-	acc := db.AuthAccounts
-	return queryOne[string](ctx, a.db, a.dialect,
-		q.Select(q.Coalesce(acc.PasswordHash, "")).
-			From(acc).
-			Where(acc.UserID.Eq(userID), acc.ProviderID.Eq("credential")))
+	return qCredentialHash.One(ctx, a.db, userID)
 }
 
 func (a *Auth) dbSetCredentialHash(ctx context.Context, userID UserID, hash string) error {
