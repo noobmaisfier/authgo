@@ -1,6 +1,6 @@
 {
   "name": "authgo-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Client TypeScript pour authgo (API façon better-auth : { data, error })",
   "type": "module",
   "main": "./dist/index.js",
