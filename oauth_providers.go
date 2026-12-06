@@ -24,8 +24,10 @@ type OAuthConfig struct {
 	// backend appelle ses APIs au nom de l'utilisateur : auth.OAuthAccessToken(ctx, userID, "google").
 	// Les tokens ne sont jamais exposés par l'API HTTP.
 	StoreTokens bool
-	// TokenEncryptionKey : 32 octets (AES-256), obligatoire avec StoreTokens. Hors base, ne pas changer.
+	// TokenEncryptionKey : 32 octets (AES-256), obligatoire avec StoreTokens. Hors base.
 	TokenEncryptionKey []byte
+	// PreviousTokenEncryptionKeys : anciennes clés pendant une rotation (voir TwoFactorConfig.PreviousEncryptionKeys).
+	PreviousTokenEncryptionKeys [][]byte
 }
 
 // OAuthProfile est le profil normalisé renvoyé par un fournisseur.

@@ -47,9 +47,14 @@ var OAuthExtrasSchemaSQL string
 //go:embed migrations/006_phone_and_leases.sql
 var PhoneSchemaSQL string
 
+// AccountSchemaSQL : email optionnel, codes téléphone, liens magiques (idempotent, en dernier).
+//
+//go:embed migrations/007_account_lifecycle.sql
+var AccountSchemaSQL string
+
 // Migrate applique les schémas dans l'ordre (idempotent).
 func Migrate(ctx context.Context, db DB) error {
-	for _, sql := range []string{SchemaSQL, OAuthSchemaSQL, TwoFactorSchemaSQL, PasskeySchemaSQL, OAuthExtrasSchemaSQL, PhoneSchemaSQL} {
+	for _, sql := range []string{SchemaSQL, OAuthSchemaSQL, TwoFactorSchemaSQL, PasskeySchemaSQL, OAuthExtrasSchemaSQL, PhoneSchemaSQL, AccountSchemaSQL} {
 		if _, err := db.Exec(ctx, sql); err != nil {
 			return err
 		}

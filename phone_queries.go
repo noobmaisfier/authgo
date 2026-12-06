@@ -7,14 +7,17 @@ import (
 
 const phoneMaxAttempts = 5
 
-// dbReserveSMS enregistre un envoi seulement si les plafonds ne sont pas atteints (une seule requête).
-func (a *Auth) dbReserveSMS(ctx context.Context, userID, phone, purpose string) (bool, error) {
+// dbReserveSMS enregistre un envoi seulement si les plafonds ne sont pas atteints (une seule requête) :
+// par utilisateur et par heure (si l'envoi vise un compte), par numéro et par jour, et par adresse IP et par heure
+// (si ip est renseignée : envois non authentifiés, sans quoi n'importe qui pourrait faire payer des SMS).
+func (a *Auth) dbReserveSMS(ctx context.Context, userID, phone, purpose, ip string) (bool, error) {
 	tag, err := a.db.Exec(ctx, `
-		INSERT INTO auth_sms_log (user_id, phone, purpose)
-		SELECT $1::text, $2::text, $3::text
-		WHERE (SELECT count(*) FROM auth_sms_log WHERE user_id = $1 AND created_at > now() - interval '1 hour') < $4
-		  AND (SELECT count(*) FROM auth_sms_log WHERE phone = $2 AND created_at > now() - interval '1 day') < $5`,
-		userID, phone, purpose, a.cfg.SMS.MaxPerUserPerHour, a.cfg.SMS.MaxPerPhonePerDay)
+		INSERT INTO auth_sms_log (user_id, phone, purpose, ip)
+		SELECT $1::text, $2::text, $3::text, $6::text
+		WHERE ($1::text IS NULL OR (SELECT count(*) FROM auth_sms_log WHERE user_id = $1 AND created_at > now() - interval '1 hour') < $4)
+		  AND (SELECT count(*) FROM auth_sms_log WHERE phone = $2 AND created_at > now() - interval '1 day') < $5
+		  AND ($6::text IS NULL OR (SELECT count(*) FROM auth_sms_log WHERE ip = $6 AND created_at > now() - interval '1 hour') < $7)`,
+		strPtr(userID), phone, purpose, a.cfg.SMS.MaxPerUserPerHour, a.cfg.SMS.MaxPerPhonePerDay, strPtr(ip), a.cfg.PhoneLogin.MaxPerIPPerHour)
 	if err != nil {
 		return false, err
 	}
@@ -50,4 +53,16 @@ func (a *Auth) dbDeleteVerificationKind(ctx context.Context, userID, kind string
 func (a *Auth) dbSetPhone(ctx context.Context, userID string, phone *string) error {
 	_, err := a.db.Exec(ctx, `UPDATE auth_users SET phone_number = $2, updated_at = now() WHERE id = $1`, userID, phone)
 	return err
+}
+
+// dbHasOtherLoginMethod : l'utilisateur peut-il encore se connecter sans son numéro ? (mot de passe, fournisseur,
+// passkey, ou email si la connexion par lien magique est activée.)
+func (a *Auth) dbHasOtherLoginMethod(ctx context.Context, userID string, magicLink bool) (bool, error) {
+	var ok bool
+	err := a.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM auth_accounts WHERE user_id = $1 AND (provider_id <> 'credential' OR password_hash IS NOT NULL))
+		    OR EXISTS (SELECT 1 FROM auth_passkeys WHERE user_id = $1)
+		    OR ($2::boolean AND EXISTS (SELECT 1 FROM auth_users WHERE id = $1 AND email IS NOT NULL))`,
+		userID, magicLink).Scan(&ok)
+	return ok, err
 }

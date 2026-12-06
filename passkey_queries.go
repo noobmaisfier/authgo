@@ -82,7 +82,7 @@ func (a *Auth) dbRenamePasskey(ctx context.Context, id, userID, name string) (in
 }
 
 // dbDeletePasskey refuse de supprimer la dernière méthode de connexion utilisable.
-func (a *Auth) dbDeletePasskey(ctx context.Context, id, userID string) (int64, error) {
+func (a *Auth) dbDeletePasskey(ctx context.Context, id, userID string, phoneLogin, magicLink bool) (int64, error) {
 	tag, err := a.db.Exec(ctx, `
 		DELETE FROM auth_passkeys p
 		WHERE p.id = $1 AND p.user_id = $2
@@ -92,7 +92,9 @@ func (a *Auth) dbDeletePasskey(ctx context.Context, id, userID string) (int64, e
 				SELECT 1 FROM auth_accounts a
 				WHERE a.user_id = $2 AND (a.provider_id <> 'credential' OR a.password_hash IS NOT NULL)
 			)
-		  )`, id, userID)
+			OR ($3::boolean AND EXISTS (SELECT 1 FROM auth_users WHERE id = $2 AND phone_number IS NOT NULL))
+			OR ($4::boolean AND EXISTS (SELECT 1 FROM auth_users WHERE id = $2 AND email IS NOT NULL))
+		  )`, id, userID, phoneLogin, magicLink)
 	if err != nil {
 		return 0, err
 	}

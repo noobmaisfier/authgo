@@ -182,7 +182,7 @@ func TestIDTokenSignIn(t *testing.T) {
 
 	var res authResponse
 	st := c.call("POST", "/sign-in/oauth/id-token", map[string]string{"provider": "fakeidp", "idToken": idp.jwt(t, nil)}, &res, bearer...)
-	if st != 200 || res.User.Email != "new@example.com" || !res.IsNewUser || res.Token == nil || !res.User.EmailVerified {
+	if st != 200 || deref(res.User.Email) != "new@example.com" || !res.IsNewUser || res.Token == nil || !res.User.EmailVerified {
 		t.Fatalf("première connexion : %d %+v", st, res)
 	}
 	// 2e connexion : même utilisateur, plus "nouveau"
@@ -363,7 +363,7 @@ func TestOAuthWebFlow(t *testing.T) {
 		t.Fatalf("redirection attendue vers newUserCallbackURL : %d %s", st, hdr.Get("Location"))
 	}
 	sd := e.session(c)
-	if sd == nil || sd.User.Email != "new@example.com" || sd.User.Name != "Nouvel Utilisateur" {
+	if sd == nil || deref(sd.User.Email) != "new@example.com" || sd.User.Name != "Nouvel Utilisateur" {
 		t.Fatalf("session OAuth : %+v", sd)
 	}
 

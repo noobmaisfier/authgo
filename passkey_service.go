@@ -45,7 +45,7 @@ func (a *Auth) loadWAUser(ctx context.Context, u User) (*waUser, error) {
 	if err != nil {
 		return nil, err
 	}
-	wu := &waUser{id: []byte(u.ID), name: u.Email, display: u.Name}
+	wu := &waUser{id: []byte(u.ID), name: firstNonEmpty(deref(u.Email), deref(u.PhoneNumber), u.Name), display: u.Name}
 	for _, r := range rows {
 		var c webauthn.Credential
 		if err := json.Unmarshal(r.Credential, &c); err != nil {

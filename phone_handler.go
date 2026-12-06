@@ -16,7 +16,7 @@ func (a *Auth) handlePhoneSendCode(w http.ResponseWriter, r *http.Request) error
 	if err := a.checkPasswordIfAny(r.Context(), sd.User.ID, req.Password); err != nil {
 		return err
 	}
-	if err := a.phoneSendCode(r.Context(), sd.User, req.Phone); err != nil {
+	if err := a.phoneSendCode(r.Context(), sd.User, req.Phone, req.Channel); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, statusResponse{Status: true})

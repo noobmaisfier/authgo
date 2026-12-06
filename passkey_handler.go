@@ -154,7 +154,7 @@ func (a *Auth) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) error
 	if err := decodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	n, err := a.dbDeletePasskey(r.Context(), req.ID, sd.User.ID)
+	n, err := a.dbDeletePasskey(r.Context(), req.ID, sd.User.ID, a.cfg.PhoneLogin.Enabled, a.cfg.MagicLink.Send != nil)
 	if err != nil {
 		return err
 	}

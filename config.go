@@ -35,6 +35,9 @@ type Config struct {
 	TwoFactor        TwoFactorConfig
 	Passkey          PasskeyConfig
 	SMS              SMSConfig
+	Account          AccountConfig
+	MagicLink        MagicLinkConfig
+	PhoneLogin       PhoneLoginConfig
 	Logger           *slog.Logger
 }
 
@@ -42,8 +45,12 @@ type Config struct {
 // tu branches ton fournisseur (Twilio, Vonage, une passerelle locale...). Les numéros sont stockés seulement
 // une fois vérifiés, et les envois sont plafonnés car un SMS coûte de l'argent et attire les abus.
 type SMSConfig struct {
-	// Send est appelé en arrière-plan. Le texte du message (et sa langue) sont à toi : authgo donne le code.
+	// Send est appelé en arrière-plan. Le texte du message (et sa langue) sont à toi : authgo donne le code, le
+	// numéro et le canal (SMSMessage.Channel : "sms" ou "whatsapp").
 	Send func(ctx context.Context, m SMSMessage) error
+	// Channels : canaux autorisés. Défaut ["sms"]. Ajoute "whatsapp" si ton fournisseur sait l'envoyer ; le client
+	// choisit alors avec { channel: "whatsapp" }.
+	Channels []string
 	// CodeExpiresIn : validité du code de vérification d'un numéro. Défaut 10 minutes.
 	CodeExpiresIn time.Duration
 	// MaxPerUserPerHour : SMS par utilisateur et par heure (vérification + 2FA). Défaut 5.
@@ -52,12 +59,15 @@ type SMSConfig struct {
 	MaxPerPhonePerDay int
 }
 
-// SMSMessage : code à envoyer. Purpose : "verify_phone" ou "two_factor".
+// SMSMessage : code à envoyer par SMS ou WhatsApp.
 type SMSMessage struct {
-	User      User
-	Phone     string // E.164
-	Code      string
-	Purpose   string
+	User    User   // vide (User.ID == "") pour une connexion par téléphone d'un numéro encore inconnu
+	Phone   string // E.164
+	Code    string
+	Purpose string // "verify_phone", "two_factor" ou "login"
+	Channel string // "sms" ou "whatsapp"
+	// NewUser : Purpose "login" vers un numéro sans compte (le compte sera créé à la vérification).
+	NewUser   bool
 	ExpiresIn time.Duration
 }
 
@@ -92,6 +102,10 @@ type TwoFactorConfig struct {
 	SendOTP func(ctx context.Context, m OTPMessage) error
 	// OTPExpiresIn : durée de validité du code envoyé. Défaut 5 minutes.
 	OTPExpiresIn time.Duration
+	// PreviousEncryptionKeys : anciennes clés, encore lisibles pendant une rotation. Procédure : 1) mets la
+	// nouvelle clé dans EncryptionKey et l'ancienne ici ; 2) déploie ; 3) lance auth.RotateEncryptionKeys (idempotent,
+	// reprenable) ; 4) quand le rapport n'a plus de « Unreadable » ni d'ancienne clé en usage, retire l'ancienne.
+	PreviousEncryptionKeys [][]byte
 	// EncryptionKey : 32 octets (AES-256) qui chiffrent les secrets TOTP en base.
 	// Génère-la une fois (ex. `openssl rand -base64 32`), garde-la hors de la base, ne la change pas.
 	EncryptionKey []byte
@@ -131,6 +145,14 @@ type EmailAndPasswordConfig struct {
 	ResetPasswordTokenExpiresIn time.Duration // défaut 1 h
 	VerificationTokenExpiresIn  time.Duration // défaut 24 h
 
+	// SendChangeEmailVerification active le changement d'email (POST /change-email) : le lien est envoyé à la
+	// NOUVELLE adresse, qui n'est adoptée qu'une fois confirmée. ChangeEmailTokenExpiresIn : défaut 1 h.
+	SendChangeEmailVerification func(ctx context.Context, m ChangeEmailPayload) error
+	ChangeEmailTokenExpiresIn   time.Duration
+	// SendEmailChangedNotice (optionnel) prévient l'ANCIENNE adresse que l'email du compte a changé : c'est ce qui
+	// permet au vrai propriétaire de réagir si le changement n'est pas de lui.
+	SendEmailChangedNotice func(ctx context.Context, m EmailChangedPayload) error
+
 	// Envoi des emails : à toi de brancher Resend, SES, SMTP, etc.
 	// Appelés en arrière-plan (goroutine) : ne bloquent pas la réponse HTTP.
 	SendResetPassword     func(ctx context.Context, m EmailPayload) error
@@ -142,6 +164,77 @@ type OTPMessage struct {
 	User      User
 	Code      string
 	ExpiresIn time.Duration
+}
+
+// ChangeEmailPayload : URL pointe vers ta page front (callbackURL ou {origine}/change-email) avec ?token=... ;
+// cette page appelle authClient.confirmEmailChange({ token }) après un clic de l'utilisateur.
+type ChangeEmailPayload struct {
+	User     User
+	NewEmail string
+	URL      string
+	Token    string
+}
+
+// EmailChangedPayload : User porte déjà le nouvel email.
+type EmailChangedPayload struct {
+	User     User
+	OldEmail string
+	NewEmail string
+}
+
+// AccountConfig : suppression de compte.
+type AccountConfig struct {
+	// SendDeleteConfirmation : si défini (et que le compte a un email), supprimer son compte exige de cliquer un
+	// lien envoyé par email (page front -> authClient.confirmDeleteAccount({ token })). Sinon la suppression est
+	// immédiate, après vérification du mot de passe (ou, sans mot de passe, d'une session récente).
+	SendDeleteConfirmation func(ctx context.Context, m DeleteAccountPayload) error
+	// DeleteTokenExpiresIn : validité du lien de confirmation. Défaut 1 h.
+	DeleteTokenExpiresIn time.Duration
+	// FreshSessionAge : sans mot de passe, la session doit avoir moins de cet âge pour supprimer le compte
+	// sans email de confirmation. Défaut 10 minutes.
+	FreshSessionAge time.Duration
+}
+
+type DeleteAccountPayload struct {
+	User      User
+	URL       string
+	Token     string
+	ExpiresIn time.Duration
+}
+
+// MagicLinkConfig : connexion par lien envoyé par email, sans mot de passe.
+type MagicLinkConfig struct {
+	// Send active la fonction. Le lien pointe vers ta page front (callbackURL ou {origine}/magic-link) avec
+	// ?token=... ; cette page appelle authClient.magicLink.verify({ token }). Le passage par le front (et non un
+	// GET direct vers l'API) empêche les scanners d'emails de consommer le lien avant l'utilisateur.
+	Send func(ctx context.Context, m MagicLinkPayload) error
+	// ExpiresIn : validité du lien. Défaut 15 minutes.
+	ExpiresIn time.Duration
+	// Cooldown : délai minimal entre deux envois à la même adresse. Défaut 30 s.
+	Cooldown time.Duration
+	// AutoSignUp : crée le compte à la vérification si l'email est inconnu (sinon, un email inconnu ne reçoit rien).
+	AutoSignUp bool
+}
+
+type MagicLinkPayload struct {
+	Email     string
+	URL       string
+	Token     string
+	ExpiresIn time.Duration
+	NewUser   bool // aucun compte n'existe encore pour cette adresse
+}
+
+// PhoneLoginConfig : connexion par numéro de téléphone, avec un code reçu par SMS ou WhatsApp (SMS.Send).
+type PhoneLoginConfig struct {
+	Enabled bool
+	// AutoSignUp : crée le compte à la vérification du code si le numéro est inconnu. Le compte n'a alors pas
+	// d'email (User.Email == nil) tant que l'utilisateur n'en ajoute pas (changement d'email).
+	AutoSignUp bool
+	// CodeExpiresIn : validité du code. Défaut 5 minutes.
+	CodeExpiresIn time.Duration
+	// MaxPerIPPerHour : envois par adresse IP et par heure (anti « SMS pumping » : l'envoi ne demande aucune
+	// authentification). Défaut 20. Des plafonds par numéro/jour (SMS.MaxPerPhonePerDay) s'appliquent aussi.
+	MaxPerIPPerHour int
 }
 
 type EmailPayload struct {
@@ -166,16 +259,26 @@ type Hooks struct {
 	// message vus par le client (sinon USER_CREATION_REJECTED). Ex. : liste d'invitations, domaines interdits.
 	BeforeUserCreate func(ctx context.Context, d UserDraft) error
 
+	// BeforeUserDelete est appelé avant la suppression d'un compte (par l'utilisateur ou DeleteUser) : renvoyer
+	// une erreur la refuse (ex. commandes en cours, solde à régler). authgo.NewError choisit le code vu du client.
+	BeforeUserDelete func(ctx context.Context, u User) error
+	// OnUserDeleted est appelé après la suppression : c'est là que tu supprimes ou anonymises les données de ton
+	// produit rattachées à cet utilisateur. Une erreur est loggée sans rien annuler.
+	OnUserDeleted func(ctx context.Context, u User) error
+	// ExportData ajoute les données de ton produit à l'export de l'utilisateur (clé "app" du JSON exporté).
+	ExportData func(ctx context.Context, userID string) (map[string]any, error)
+
 	// OnSessionCreated est appelé après chaque ouverture de session (toutes méthodes de connexion).
 	// Une erreur est loggée mais n'annule pas la connexion.
 	OnSessionCreated func(ctx context.Context, e SessionEvent) error
 }
 
-// UserDraft décrit un compte sur le point d'être créé. Method : "email" ou "oauth:{fournisseur}".
+// UserDraft décrit un compte sur le point d'être créé.
 type UserDraft struct {
-	Email  string
+	Email  string // vide pour un compte créé par téléphone
+	Phone  string // E.164, renseigné pour un compte créé par téléphone
 	Name   string
-	Method string
+	Method string // "email", "oauth:{fournisseur}", "phone" ou "magic-link"
 }
 
 type SessionEvent struct {
@@ -227,6 +330,38 @@ func (c *Config) applyDefaults() error {
 	}
 	if c.RateLimit.Max <= 0 {
 		c.RateLimit.Max = 10
+	}
+	if ep.ChangeEmailTokenExpiresIn <= 0 {
+		ep.ChangeEmailTokenExpiresIn = time.Hour
+	}
+	if c.Account.DeleteTokenExpiresIn <= 0 {
+		c.Account.DeleteTokenExpiresIn = time.Hour
+	}
+	if c.Account.FreshSessionAge <= 0 {
+		c.Account.FreshSessionAge = 10 * time.Minute
+	}
+	if c.MagicLink.ExpiresIn <= 0 {
+		c.MagicLink.ExpiresIn = 15 * time.Minute
+	}
+	if c.MagicLink.Cooldown <= 0 {
+		c.MagicLink.Cooldown = 30 * time.Second
+	}
+	if c.PhoneLogin.CodeExpiresIn <= 0 {
+		c.PhoneLogin.CodeExpiresIn = 5 * time.Minute
+	}
+	if c.PhoneLogin.MaxPerIPPerHour <= 0 {
+		c.PhoneLogin.MaxPerIPPerHour = 20
+	}
+	if len(c.SMS.Channels) == 0 {
+		c.SMS.Channels = []string{"sms"}
+	}
+	for _, ch := range c.SMS.Channels {
+		if ch != "sms" && ch != "whatsapp" {
+			return errors.New("authgo: SMS.Channels n'accepte que \"sms\" et \"whatsapp\"")
+		}
+	}
+	if c.PhoneLogin.Enabled && c.SMS.Send == nil {
+		return errors.New("authgo: PhoneLogin exige SMS.Send")
 	}
 	if c.SMS.CodeExpiresIn <= 0 {
 		c.SMS.CodeExpiresIn = 10 * time.Minute
@@ -286,6 +421,16 @@ func (c *Config) applyDefaults() error {
 
 	if c.OAuth.StoreTokens && len(c.OAuth.TokenEncryptionKey) != 32 {
 		return errors.New("authgo: OAuth.TokenEncryptionKey doit faire exactement 32 octets avec StoreTokens")
+	}
+	for _, k := range c.OAuth.PreviousTokenEncryptionKeys {
+		if len(k) != 32 {
+			return errors.New("authgo: chaque OAuth.PreviousTokenEncryptionKeys doit faire exactement 32 octets")
+		}
+	}
+	for _, k := range c.TwoFactor.PreviousEncryptionKeys {
+		if len(k) != 32 {
+			return errors.New("authgo: chaque TwoFactor.PreviousEncryptionKeys doit faire exactement 32 octets")
+		}
 	}
 
 	seen := map[string]bool{}

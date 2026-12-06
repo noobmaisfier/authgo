@@ -99,8 +99,9 @@ func (a *Auth) dbListAccounts(ctx context.Context, userID string) ([]Account, er
 	return out, rows.Err()
 }
 
-// dbDeleteAccount refuse de supprimer la dernière méthode de connexion utilisable.
-func (a *Auth) dbDeleteAccount(ctx context.Context, id, userID string) (int64, error) {
+// dbDeleteAccount refuse de supprimer la dernière méthode de connexion utilisable (un autre compte exploitable, une
+// passkey, ou, si la connexion par téléphone / lien magique est activée, un numéro / un email présent).
+func (a *Auth) dbDeleteAccount(ctx context.Context, id, userID string, phoneLogin, magicLink bool) (int64, error) {
 	tag, err := a.db.Exec(ctx, `
 		DELETE FROM auth_accounts a
 		WHERE a.id = $1 AND a.user_id = $2
@@ -111,7 +112,9 @@ func (a *Auth) dbDeleteAccount(ctx context.Context, id, userID string) (int64, e
 				  AND (o.provider_id <> 'credential' OR o.password_hash IS NOT NULL)
 			)
 			OR EXISTS (SELECT 1 FROM auth_passkeys WHERE user_id = $2)
-		  )`, id, userID)
+			OR ($3::boolean AND EXISTS (SELECT 1 FROM auth_users WHERE id = $2 AND phone_number IS NOT NULL))
+			OR ($4::boolean AND EXISTS (SELECT 1 FROM auth_users WHERE id = $2 AND email IS NOT NULL))
+		  )`, id, userID, phoneLogin, magicLink)
 	if err != nil {
 		return 0, err
 	}

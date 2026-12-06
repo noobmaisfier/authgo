@@ -39,7 +39,7 @@ func (a *Auth) checkPasswordIfAny(ctx context.Context, userID, password string) 
 	return nil
 }
 
-// checkPasswordOrTOTP exige le mot de passe si le compte en a un ; sinon (compte OAuth sans mot de passe),
+// checkPasswordOrTOTP exige le mot de passe si le compte en a un ; sinon (compte sans mot de passe),
 // exige un code TOTP valide pour empêcher la désactivation de la 2FA sans preuve.
 func (a *Auth) checkPasswordOrTOTP(ctx context.Context, userID, password, code string) error {
 	hash, err := a.dbCredentialHash(ctx, userID)
@@ -73,7 +73,7 @@ func (a *Auth) twoFactorEnable(ctx context.Context, user User) (twoFactorSetupRe
 	if _, err := rand.Read(secret); err != nil {
 		return twoFactorSetupResponse{}, err
 	}
-	enc, err := encryptSecret(a.cfg.TwoFactor.EncryptionKey, user.ID, secret)
+	enc, err := a.twoFactorKeys.encrypt(user.ID, secret)
 	if err != nil {
 		return twoFactorSetupResponse{}, err
 	}
@@ -83,7 +83,7 @@ func (a *Auth) twoFactorEnable(ctx context.Context, user User) (twoFactorSetupRe
 	}
 	b32 := totpSecretString(secret)
 	return twoFactorSetupResponse{
-		TotpURI:     totpURI(a.cfg.TwoFactor.Issuer, user.Email, b32),
+		TotpURI:     totpURI(a.cfg.TwoFactor.Issuer, firstNonEmpty(deref(user.Email), deref(user.PhoneNumber), user.Name), b32),
 		Secret:      b32,
 		BackupCodes: codes,
 	}, nil
@@ -98,7 +98,7 @@ func (a *Auth) verifyTOTP(ctx context.Context, userID, code string) error {
 	if err != nil {
 		return err
 	}
-	secret, err := decryptSecret(a.cfg.TwoFactor.EncryptionKey, userID, enc)
+	secret, _, err := a.twoFactorKeys.decrypt(userID, enc)
 	if err != nil {
 		return err // clé de chiffrement modifiée ou données corrompues : erreur interne
 	}
@@ -255,32 +255,36 @@ func randomOTP() (string, error) {
 	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
-// sendTwoFactorOTP envoie un code à usage unique à l'utilisateur du challenge en cours, par email ou SMS.
-// Un nouvel envoi invalide le précédent. Les tentatives restent comptées par le challenge, et les SMS sont
-// plafonnés (coût, abus). Renvoie la destination masquée.
+// sendTwoFactorOTP envoie un code à usage unique à l'utilisateur du challenge en cours, par email, SMS ou WhatsApp.
+// Un nouvel envoi invalide le précédent. Les tentatives restent comptées par le challenge, et les envois par SMS ou
+// WhatsApp sont plafonnés (coût, abus). Renvoie la destination masquée.
 func (a *Auth) sendTwoFactorOTP(r *http.Request, req twoFactorSendOTPRequest) (string, error) {
 	hasEmail := a.cfg.TwoFactor.SendOTP != nil
-	hasSMS := a.cfg.SMS.Send != nil
-	channel := req.Channel
-	switch channel {
-	case "":
-		if hasEmail {
-			channel = "email"
-		} else {
-			channel = "sms"
-		}
-	case "email", "sms":
+	hasPhone := a.cfg.SMS.Send != nil
+	phoneChannel := false
+	switch req.Channel {
+	case "", "email":
+	case "sms", "whatsapp":
+		phoneChannel = true
 	default:
 		return "", ErrInvalidBody
 	}
-	if channel == "email" && !hasEmail {
+	if req.Channel == "email" && !hasEmail {
 		return "", ErrOTPUnavailable
 	}
-	if channel == "sms" && !hasSMS {
+	if phoneChannel && !hasPhone {
 		if !hasEmail {
 			return "", ErrOTPUnavailable
 		}
 		return "", ErrSMSUnavailable
+	}
+	if req.Channel == "" && !hasEmail && !hasPhone {
+		return "", ErrOTPUnavailable
+	}
+	if phoneChannel {
+		if _, err := a.smsChannel(req.Channel); err != nil {
+			return "", err
+		}
 	}
 
 	raw := a.challengeToken(r, req.TwoFactorToken)
@@ -299,11 +303,31 @@ func (a *Auth) sendTwoFactorOTP(r *http.Request, req twoFactorSendOTPRequest) (s
 	if err != nil {
 		return "", err
 	}
-	if channel == "sms" {
+
+	// Canal par défaut : l'email si on peut l'utiliser, sinon le téléphone (compte créé par téléphone : pas d'email).
+	channel := req.Channel
+	if channel == "" {
+		switch {
+		case hasEmail && user.Email != nil:
+			channel = "email"
+		case hasPhone && user.PhoneNumber != nil:
+			channel = a.cfg.SMS.Channels[0]
+		case hasEmail:
+			channel = "email"
+		default:
+			channel = a.cfg.SMS.Channels[0]
+		}
+		phoneChannel = channel != "email"
+	}
+
+	if !phoneChannel && user.Email == nil {
+		return "", ErrEmailNotSet
+	}
+	if phoneChannel {
 		if user.PhoneNumber == nil {
 			return "", ErrPhoneNotSet
 		}
-		if err := a.reserveSMS(ctx, userID, *user.PhoneNumber, "two_factor"); err != nil {
+		if err := a.reserveSMS(ctx, userID, *user.PhoneNumber, "two_factor", ""); err != nil {
 			return "", err
 		}
 	}
@@ -316,15 +340,15 @@ func (a *Auth) sendTwoFactorOTP(r *http.Request, req twoFactorSendOTPRequest) (s
 	if err := a.dbReplaceVerification(ctx, userID, kindTwoFactorOTP, hashToken(code), time.Now().Add(exp)); err != nil {
 		return "", err
 	}
-	if channel == "sms" {
-		a.sendSMS(SMSMessage{User: user, Phone: *user.PhoneNumber, Code: code, Purpose: "two_factor", ExpiresIn: exp})
+	if phoneChannel {
+		a.sendSMS(SMSMessage{User: user, Phone: *user.PhoneNumber, Code: code, Purpose: "two_factor", Channel: channel, ExpiresIn: exp})
 		return maskPhone(*user.PhoneNumber), nil
 	}
 	send := a.cfg.TwoFactor.SendOTP
 	a.async("envoi du code 2FA", func(ctx context.Context) error {
 		return send(ctx, OTPMessage{User: user, Code: code, ExpiresIn: exp})
 	})
-	return maskEmail(user.Email), nil
+	return maskEmail(*user.Email), nil
 }
 
 // completeTwoFactor valide le code du challenge puis ouvre la session.

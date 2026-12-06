@@ -4,6 +4,9 @@ import type {
   Passkey,
   AuthErrorCode,
   AuthResponse,
+  DeleteAccountResponse,
+  PhoneChannel,
+  UserExport,
   Result,
   Session,
   SessionData,
@@ -83,6 +86,17 @@ export interface AuthClient {
     /** Connexion native mobile (ID token Google/Apple). Fonctionne en mode bearer et cookie. */
     idToken(input: IDTokenInput): Promise<Result<SignInResponse>>;
     /**
+     * Envoie un lien de connexion par email (réponse identique que l'adresse soit connue ou non). Le lien ouvre ta
+     * page front (callbackURL, défaut {origine}/magic-link) avec ?token=... : cette page appelle `magicLink.verify`.
+     */
+    magicLink(input: { email: string; name?: string; callbackURL?: string }): Promise<Result<StatusResponse>>;
+    /** Connexion par numéro de téléphone : un code est envoyé par SMS ou WhatsApp, puis saisi. */
+    phone: {
+      sendCode(input: { phone: string; channel?: PhoneChannel }): Promise<Result<StatusResponse>>;
+      /** `name` sert si le compte est créé par cette connexion. Même résultat qu'une connexion (peut demander la 2FA). */
+      verify(input: { phone: string; code: string; name?: string }): Promise<Result<SignInResponse>>;
+    };
+    /**
      * Connexion par passkey (Face ID, Touch ID, Windows Hello...) : aucun email ni mot de passe à saisir.
      * Navigateur uniquement. Pas de 2FA ensuite (une passkey est déjà multi-facteur).
      */
@@ -117,17 +131,34 @@ export interface AuthClient {
      * son application et ses codes de secours. Le SMS exige un numéro vérifié (`client.phone`).
      * `sentTo` est la destination masquée à afficher. Saisie ensuite avec verify({ code, otp: true }).
      */
-    sendOtp(input?: { channel?: "email" | "sms" }): Promise<Result<{ status: boolean; sentTo?: string }>>;
+    sendOtp(input?: { channel?: "email" | PhoneChannel }): Promise<Result<{ status: boolean; sentTo?: string }>>;
   };
   /** Lie un fournisseur au compte connecté (même mécanique que signIn.oauth). */
   linkOAuth(input: OAuthInput): Promise<Result<{ url: string }>>;
   listAccounts(): Promise<Result<Account[]>>;
+  /** Termine une connexion par lien magique (appelé par ta page front avec le `token` de l'URL). */
+  magicLink: { verify(input: { token: string }): Promise<Result<SignInResponse>> };
+  /**
+   * Change l'email du compte : un lien est envoyé à la NOUVELLE adresse (page front -> confirmEmailChange). Sert aussi à
+   * ajouter un email à un compte créé par téléphone. `password` est exigé si le compte en a un.
+   */
+  changeEmail(input: { newEmail: string; password?: string; callbackURL?: string }): Promise<Result<StatusResponse>>;
+  confirmEmailChange(input: { token: string }): Promise<Result<{ user: User }>>;
+  /**
+   * Supprime le compte. Selon la configuration du serveur : suppression immédiate (`deleted`), ou envoi d'un email de
+   * confirmation (`confirmationSent`, puis confirmDeleteAccount). Sans mot de passe, la session doit être récente
+   * (SESSION_NOT_FRESH sinon : reconnecte l'utilisateur).
+   */
+  deleteAccount(input?: { password?: string; callbackURL?: string }): Promise<Result<DeleteAccountResponse>>;
+  confirmDeleteAccount(input: { token: string }): Promise<Result<DeleteAccountResponse>>;
+  /** Exporte les données de l'utilisateur (JSON). `password` est exigé si le compte en a un. */
+  exportData(input?: { password?: string }): Promise<Result<UserExport>>;
   /** `revoked` : l'accès a aussi été révoqué chez le fournisseur (faux si le serveur ne stocke pas ses tokens). */
   unlinkAccount(input: { id: string }): Promise<Result<{ status: boolean; revoked: boolean }>>;
   /** Numéro de téléphone vérifié par SMS (canal de récupération 2FA). Les envois sont plafonnés côté serveur. */
   phone: {
     /** Envoie un code au numéro (format international). `password` est exigé si le compte en a un. */
-    sendCode(input: { phone: string; password?: string }): Promise<Result<StatusResponse>>;
+    sendCode(input: { phone: string; password?: string; channel?: PhoneChannel }): Promise<Result<StatusResponse>>;
     /** Enregistre le numéro sur le compte avec le code reçu (5 essais). */
     verify(input: { code: string }): Promise<Result<StatusResponse>>;
     remove(input?: { password?: string }): Promise<Result<StatusResponse>>;
@@ -473,7 +504,31 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
       idToken: async (input) =>
         afterSignIn(await request<SignInResponse>("POST", "/sign-in/oauth/id-token", { body: input })),
       passkey: () => signInWithPasskey(),
+      magicLink: (input) => request<StatusResponse>("POST", "/sign-in/magic-link", { body: input }),
+      phone: {
+        sendCode: (input) => request<StatusResponse>("POST", "/sign-in/phone/send-code", { body: input }),
+        verify: async (input) =>
+          afterSignIn(await request<SignInResponse>("POST", "/sign-in/phone/verify", { body: input })),
+      },
     },
+    magicLink: {
+      verify: async (input) =>
+        afterSignIn(await request<SignInResponse>("POST", "/magic-link/verify", { body: input })),
+    },
+    changeEmail: (input) => request<StatusResponse>("POST", "/change-email", { body: input }),
+    confirmEmailChange: async (input) =>
+      thenRefresh(await request<{ user: User }>("POST", "/change-email/confirm", { body: input })),
+    deleteAccount: async (input) => {
+      const res = await request<DeleteAccountResponse>("POST", "/delete-account", { body: input ?? {} });
+      if (!res.error && res.data.deleted) {
+        if (storage) await storage.remove();
+        setSession(null);
+      }
+      return res;
+    },
+    confirmDeleteAccount: async (input) =>
+      thenRefresh(await request<DeleteAccountResponse>("POST", "/delete-account/confirm", { body: input })),
+    exportData: (input) => request<UserExport>("POST", "/export-data", { body: input ?? {} }),
     passkey: {
       register: (input) => registerPasskey(input),
       list: () => request<Passkey[]>("GET", "/passkey/list"),

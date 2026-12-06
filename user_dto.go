@@ -7,9 +7,10 @@ import (
 )
 
 type User struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Email         string    `json:"email"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Email : nil pour un compte créé par téléphone (voir PhoneLogin) tant qu'aucun email n'a été ajouté.
+	Email         *string   `json:"email"`
 	EmailVerified bool      `json:"emailVerified"`
 	Image         *string   `json:"image"`
 	CreatedAt     time.Time `json:"createdAt"`

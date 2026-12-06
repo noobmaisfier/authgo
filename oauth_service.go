@@ -350,15 +350,14 @@ func tokenAAD(providerID, accountID string) string { return providerID + ":" + a
 
 // storeOAuthTokensErr chiffre et enregistre les tokens du fournisseur (et libère le bail de rafraîchissement).
 func (a *Auth) storeOAuthTokensErr(ctx context.Context, p OAuthProvider, accountID string, t oauthTokens) error {
-	key := a.cfg.OAuth.TokenEncryptionKey
 	aad := tokenAAD(p.ID, accountID)
-	accessEnc, err := encryptSecret(key, aad, []byte(t.AccessToken))
+	accessEnc, err := a.tokenKeys.encrypt(aad, []byte(t.AccessToken))
 	if err != nil {
 		return err
 	}
 	var refreshEnc *string
 	if t.RefreshToken != "" {
-		enc, err := encryptSecret(key, aad, []byte(t.RefreshToken))
+		enc, err := a.tokenKeys.encrypt(aad, []byte(t.RefreshToken))
 		if err != nil {
 			return err
 		}
@@ -454,7 +453,7 @@ func (a *Auth) OAuthAccessToken(ctx context.Context, userID, providerID string) 
 }
 
 func (a *Auth) decryptToken(providerID string, t storedTokens) (OAuthToken, error) {
-	access, err := decryptSecret(a.cfg.OAuth.TokenEncryptionKey, tokenAAD(providerID, t.AccountID), *t.AccessEnc)
+	access, _, err := a.tokenKeys.decrypt(tokenAAD(providerID, t.AccountID), *t.AccessEnc)
 	if err != nil {
 		return OAuthToken{}, err
 	}
@@ -489,8 +488,7 @@ func (a *Auth) refreshUnderLease(ctx context.Context, p OAuthProvider, userID, a
 		release()
 		return OAuthToken{}, ErrOAuthTokenUnavailable
 	}
-	key := a.cfg.OAuth.TokenEncryptionKey
-	refresh, err := decryptSecret(key, tokenAAD(p.ID, accountID), *t.RefreshEnc)
+	refresh, _, err := a.tokenKeys.decrypt(tokenAAD(p.ID, accountID), *t.RefreshEnc)
 	if err != nil {
 		release()
 		return OAuthToken{}, err
@@ -533,21 +531,20 @@ func (a *Auth) revokeStored(ctx context.Context, providerID string, t storedToke
 	if !ok || (p.RevokeURL == "" && p.RevokeFunc == nil) || (t.AccessEnc == nil && t.RefreshEnc == nil) {
 		return false, nil
 	}
-	key := a.cfg.OAuth.TokenEncryptionKey
-	if len(key) != 32 { // StoreTokens désactivé : aucun token n'a pu être stocké
+	if a.tokenKeys == nil { // StoreTokens désactivé : aucun token n'a pu être stocké
 		return false, nil
 	}
 	aad := tokenAAD(providerID, t.AccountID)
 	var req RevokeRequest
 	if t.AccessEnc != nil {
-		b, err := decryptSecret(key, aad, *t.AccessEnc)
+		b, _, err := a.tokenKeys.decrypt(aad, *t.AccessEnc)
 		if err != nil {
 			return false, err
 		}
 		req.AccessToken = string(b)
 	}
 	if t.RefreshEnc != nil {
-		b, err := decryptSecret(key, aad, *t.RefreshEnc)
+		b, _, err := a.tokenKeys.decrypt(aad, *t.RefreshEnc)
 		if err != nil {
 			return false, err
 		}

@@ -16,8 +16,8 @@ func TestEmailPasswordFlow(t *testing.T) {
 	c := e.c
 
 	user := e.signUp(c, "Alice@Example.com", pw)
-	if user.Email != "alice@example.com" {
-		t.Fatalf("email non normalisé : %q", user.Email)
+	if deref(user.Email) != "alice@example.com" {
+		t.Fatalf("email non normalisé : %q", deref(user.Email))
 	}
 	if sd := e.session(c); sd == nil || sd.User.ID != user.ID {
 		t.Fatalf("pas de session après l'inscription : %+v", sd)
@@ -135,7 +135,7 @@ func TestBearerMode(t *testing.T) {
 	fresh := e.newClient()
 	var sd *SessionData
 	fresh.call("GET", "/get-session", nil, &sd, "Authorization", "Bearer "+*res.Token)
-	if sd == nil || sd.User.Email != "a@example.com" {
+	if sd == nil || deref(sd.User.Email) != "a@example.com" {
 		t.Fatalf("session bearer introuvable : %+v", sd)
 	}
 	fresh.call("GET", "/get-session", nil, &sd, "Authorization", "Bearer faux-token")
@@ -280,7 +280,7 @@ func TestHooks(t *testing.T) {
 			return nil
 		}
 		c.Hooks.OnSessionCreated = func(_ context.Context, ev SessionEvent) error {
-			sessions = append(sessions, ev.User.Email)
+			sessions = append(sessions, deref(ev.User.Email))
 			return errors.New("l'erreur d'un hook de session ne doit pas casser la connexion")
 		}
 	})

@@ -31,6 +31,9 @@ type Auth struct {
 	httpClient      *http.Client
 	jwks            *jwksCache
 
+	twoFactorKeys *keyring // nil si la 2FA est désactivée
+	tokenKeys     *keyring // nil sans OAuth.StoreTokens
+
 	twoFactorCookieName     string
 	trustedDeviceCookieName string
 	wa                      *webauthn.WebAuthn // nil si Passkey.Enabled est faux
@@ -91,6 +94,16 @@ func New(cfg Config) (*Auth, error) {
 		return nil, err
 	}
 	a.dummyHash = hash
+	if cfg.TwoFactor.Enabled {
+		if a.twoFactorKeys, err = newKeyring(cfg.TwoFactor.EncryptionKey, cfg.TwoFactor.PreviousEncryptionKeys); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.OAuth.StoreTokens {
+		if a.tokenKeys, err = newKeyring(cfg.OAuth.TokenEncryptionKey, cfg.OAuth.PreviousTokenEncryptionKeys); err != nil {
+			return nil, err
+		}
+	}
 
 	if cfg.Passkey.Enabled {
 		wa, err := webauthn.New(&webauthn.Config{
@@ -159,6 +172,19 @@ func (a *Auth) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /phone/verify", a.handle(a.limited(a.handlePhoneVerify)))
 	mux.HandleFunc("POST /phone/remove", a.handle(a.limited(a.handlePhoneRemove)))
 
+	// Connexion sans mot de passe
+	mux.HandleFunc("POST /sign-in/magic-link", a.handle(a.limited(a.handleMagicLinkSend)))
+	mux.HandleFunc("POST /magic-link/verify", a.handle(a.limited(a.handleMagicLinkVerify)))
+	mux.HandleFunc("POST /sign-in/phone/send-code", a.handle(a.limited(a.handlePhoneLoginSend)))
+	mux.HandleFunc("POST /sign-in/phone/verify", a.handle(a.limited(a.handlePhoneLoginVerify)))
+
+	// Cycle de vie du compte
+	mux.HandleFunc("POST /change-email", a.handle(a.limited(a.handleChangeEmail)))
+	mux.HandleFunc("POST /change-email/confirm", a.handle(a.limited(a.handleConfirmChangeEmail)))
+	mux.HandleFunc("POST /delete-account", a.handle(a.limited(a.handleDeleteAccount)))
+	mux.HandleFunc("POST /delete-account/confirm", a.handle(a.limited(a.handleConfirmDeleteAccount)))
+	mux.HandleFunc("POST /export-data", a.handle(a.limited(a.handleExportData)))
+
 	// Sessions
 	mux.HandleFunc("GET /get-session", a.handle(a.handleGetSession))
 	mux.HandleFunc("POST /sign-out", a.handle(a.handleSignOut))
@@ -184,6 +210,12 @@ func (a *Auth) Cleanup(ctx context.Context) error {
 		return err
 	}
 	if _, err := a.db.Exec(ctx, `DELETE FROM auth_webauthn_challenges WHERE expires_at < now()`); err != nil {
+		return err
+	}
+	if _, err := a.db.Exec(ctx, `DELETE FROM auth_phone_codes WHERE expires_at < now()`); err != nil {
+		return err
+	}
+	if _, err := a.db.Exec(ctx, `DELETE FROM auth_magic_links WHERE expires_at < now()`); err != nil {
 		return err
 	}
 	_, err := a.db.Exec(ctx, `DELETE FROM auth_sms_log WHERE created_at < now() - interval '2 days'`)

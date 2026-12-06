@@ -176,7 +176,7 @@ func TestAppleWebFlow(t *testing.T) {
 		t.Fatalf("fin de connexion : %d %s", st, hdr.Get("Location"))
 	}
 	sd := e.session(c)
-	if sd == nil || sd.User.Email != "awa@example.com" || sd.User.Name != "Awa Diop" || !sd.User.EmailVerified {
+	if sd == nil || deref(sd.User.Email) != "awa@example.com" || sd.User.Name != "Awa Diop" || !sd.User.EmailVerified {
 		t.Fatalf("session Apple : %+v", sd)
 	}
 	if idp.appleSecretErrors != 0 {
@@ -283,7 +283,7 @@ func TestAppleWebAlsoAcceptsNativeIDToken(t *testing.T) {
 	}
 	var res authResponse
 	st := e.newClient().call("POST", "/sign-in/oauth/id-token", map[string]string{"provider": "apple", "idToken": mk(appleServicesID)}, &res, "X-Auth-Bearer", "1", "Origin", "")
-	if st != 200 || res.User.Email != "ios@example.com" {
+	if st != 200 || deref(res.User.Email) != "ios@example.com" {
 		t.Fatalf("ID token à l'audience du Services ID : %d %+v", st, res)
 	}
 	// un bundle ID n'est accepté que s'il est déclaré via WithAudiences

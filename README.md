@@ -8,15 +8,18 @@ Authentification pour backends Go (`net/http` + PostgreSQL/pgx) avec un client T
 | Sessions | cookie HttpOnly (web) ou jeton bearer (mobile), multi-sessions, révocation |
 | OAuth | Google, GitHub, Apple ou ton fournisseur (Authorization Code + PKCE), liaison de comptes, tokens du fournisseur stockés chiffrés et rafraîchis |
 | Mobile | connexion native par ID token (Google, Apple) |
-| 2FA | TOTP + codes de secours + code par email ou SMS + « faire confiance à cet appareil » |
+| 2FA | TOTP + codes de secours + code par email, SMS ou WhatsApp + « faire confiance à cet appareil » |
 | Passkeys | WebAuthn (Face ID, Touch ID, Windows Hello, clés de sécurité), sans mot de passe |
+| Sans mot de passe | lien magique par email, code par SMS ou WhatsApp (compte sans email possible) |
+| Cycle de vie du compte | changement d'email, suppression (avec confirmation optionnelle), export des données |
+| Exploitation | rotation des clés de chiffrement sans interruption |
 
 ## Installation
 
 Nécessite Go 1.26+ (dépendances : pgx, golang.org/x/crypto, go-webauthn, golang-jwt).
 
 ```bash
-go get github.com/noobmaisfier/authgo
+go get github.com/noobmaisfier/authgo   # adapte le chemin de module dans go.mod
 go mod tidy
 ```
 
@@ -32,7 +35,6 @@ auth, err := authgo.New(authgo.Config{
     },
 })
 authgo.Migrate(ctx, pool)       // idempotent ; ou copie migrations/*.sql dans tes propres migrations
-auth.StartCleanup(ctx, time.Hour) // purge périodique des sessions, tokens, challenges et logs SMS expirés
 auth.Mount(mux)                 // /api/auth/*
 
 mux.Handle("GET /api/me", auth.RequireAuth(handler))   // authgo.FromContext(r.Context()).User
@@ -41,10 +43,6 @@ mux.Handle("GET /api/me", auth.RequireAuth(handler))   // authgo.FromContext(r.C
 Exemple complet et exécutable : `example/main.go`.
 
 ## TypeScript
-
-```bash
-npm install https://github.com/noobmaisfier/authgo/releases/download/v0.1.0/authgo-client-0.1.0.tgz
-```
 
 ```ts
 import { createAuthClient } from "authgo-client";
@@ -167,7 +165,7 @@ const res = await authClient.signIn.email({ email, password });
 if (res.data && "twoFactorRequired" in res.data) {
   await authClient.twoFactor.verify({ code, trustDevice: true });   // ou { code, backup: true }
 }
-// désactivation : mot de passe exigé (ou code TOTP pour un compte OAuth sans mot de passe)
+// désactivation : mot de passe exigé (ou code TOTP pour un compte sans mot de passe)
 await authClient.twoFactor.disable({ password });                   // ou { code }
 ```
 
@@ -220,6 +218,111 @@ await authClient.passkey.list();  await authClient.passkey.rename({ id, name });
 Passkey = identifiant découvrable + vérification de l'utilisateur obligatoires, donc déjà multi-facteur : pas de
 code TOTP ensuite. La dernière méthode de connexion d'un compte ne peut pas être supprimée.
 
+## Connexion sans mot de passe
+
+### Lien magique (email)
+
+```go
+MagicLink: authgo.MagicLinkConfig{
+    Send: func(ctx context.Context, m authgo.MagicLinkPayload) error { /* m.Email, m.URL, m.NewUser */ return nil },
+    AutoSignUp: true, // crée le compte au clic si l'adresse est inconnue (sinon, une adresse inconnue ne reçoit rien)
+},
+```
+
+```ts
+await authClient.signIn.magicLink({ email, callbackURL: "https://app.monsaas.com/magic-link" });
+// ta page /magic-link lit ?token=... puis :
+const { data } = await authClient.magicLink.verify({ token });   // session (ou challenge 2FA), data.isNewUser
+```
+
+Le lien pointe vers **ta page front**, qui appelle ensuite l'API : un GET direct vers l'API serait consommé par les scanners
+d'emails avant l'utilisateur. Réponse identique que l'adresse soit connue ou non (pas d'énumération), délai minimal de 30 s
+entre deux envois à la même adresse, un seul lien valide par adresse, usage unique, 15 min. Si le compte existait avec un
+email jamais vérifié (squat possible), son mot de passe, ses sessions et ses tokens sont retirés avant la connexion ; la
+réinitialisation de mot de passe permet d'en redéfinir un (elle crée le compte « mot de passe » s'il n'existe pas).
+
+### Téléphone (SMS ou WhatsApp)
+
+```go
+SMS: authgo.SMSConfig{
+    Channels: []string{"sms", "whatsapp"},     // défaut : ["sms"]
+    Send: func(ctx context.Context, m authgo.SMSMessage) error { /* m.Phone, m.Code, m.Channel, m.Purpose, m.NewUser */ return nil },
+},
+PhoneLogin: authgo.PhoneLoginConfig{Enabled: true, AutoSignUp: true},
+```
+
+```ts
+await authClient.signIn.phone.sendCode({ phone: "+221 77 123 45 67", channel: "whatsapp" });
+const { data } = await authClient.signIn.phone.verify({ phone: "+221 77 123 45 67", code, name: "Fatou" });
+```
+
+Un compte créé par téléphone n'a **pas d'email** (`user.email === null`) : il peut en ajouter un avec `changeEmail`. Le numéro est
+alors une méthode de connexion : on ne peut pas retirer la dernière (`LAST_LOGIN_METHOD`). Le code dure 5 min, 5 essais, et ne
+sert qu'une fois même si deux vérifications arrivent en même temps. Plafonds appliqués en base : par numéro et par jour
+(`SMS.MaxPerPhonePerDay`, 10), par IP et par heure (`PhoneLogin.MaxPerIPPerHour`, 20 : l'envoi ne demande aucune authentification,
+c'est la cible classique du « SMS pumping »), et par utilisateur et par heure (`SMS.MaxPerUserPerHour`, 5). Ton `Send` choisit
+l'API selon `m.Channel` (Twilio, par exemple, gère SMS et WhatsApp). Attention : les opérateurs recyclent les numéros ; un numéro
+réattribué peut ouvrir l'ancien compte. La 2FA TOTP s'applique aussi à ces connexions.
+
+## Cycle de vie du compte
+
+```ts
+// Changer d'email (ou en ajouter un à un compte créé par téléphone) : le lien part vers la NOUVELLE adresse
+await authClient.changeEmail({ newEmail, password, callbackURL: "https://app.monsaas.com/confirm-email" });
+await authClient.confirmEmailChange({ token });          // appelé par ta page, après un clic
+
+// Supprimer le compte
+const { data } = await authClient.deleteAccount({ password });  // data.deleted, ou data.confirmationSent
+await authClient.confirmDeleteAccount({ token });               // si un email de confirmation est configuré
+
+// Exporter ses données (JSON)
+const { data: archive } = await authClient.exportData({ password });
+```
+
+```go
+EmailAndPassword: authgo.EmailAndPasswordConfig{
+    SendChangeEmailVerification: func(ctx context.Context, m authgo.ChangeEmailPayload) error { /* m.NewEmail, m.URL */ return nil },
+    SendEmailChangedNotice:      func(ctx context.Context, m authgo.EmailChangedPayload) error { /* prévient l'ANCIENNE adresse */ return nil },
+},
+Account: authgo.AccountConfig{
+    SendDeleteConfirmation: func(ctx context.Context, m authgo.DeleteAccountPayload) error { return nil }, // optionnel
+},
+Hooks: authgo.Hooks{
+    BeforeUserDelete: func(ctx context.Context, u authgo.User) error { /* refuser : commandes en cours... */ return nil },
+    OnUserDeleted:    func(ctx context.Context, u authgo.User) error { /* supprimer/anonymiser les données de TON produit */ return nil },
+    ExportData:       func(ctx context.Context, userID string) (map[string]any, error) { /* ajoutées sous "app" */ return nil, nil },
+},
+```
+
+- **Changement d'email** : mot de passe exigé s'il y en a un ; l'email du compte ne change qu'au clic sur le lien reçu à la nouvelle adresse (une
+  nouvelle demande remplace la précédente) ; les liens de reset et de vérification en attente, partis vers l'ancienne adresse, sont invalidés ;
+  l'ancienne adresse peut être prévenue. Les liens passent par ta page front (POST de confirmation) : un scanner d'emails ne peut ni changer
+  un email ni supprimer un compte en « cliquant ».
+- **Suppression** : mot de passe exigé s'il y en a un ; sans mot de passe (compte OAuth, téléphone...), la session doit dater de moins de 10 min
+  (`FreshSessionAge`, sinon `SESSION_NOT_FRESH`) ; avec `SendDeleteConfirmation`, un lien (1 h) est envoyé et le hook est consulté à la demande
+  puis à la confirmation. Les accès sont révoqués chez les fournisseurs OAuth, puis tout part en cascade (sessions, passkeys, secrets 2FA...).
+  C'est une suppression définitive : les données de ton produit se nettoient dans `OnUserDeleted`. Support/administration :
+  `auth.DeleteUser(ctx, userID)` (sans mot de passe, hooks appliqués).
+- **Export** : tout ce qu'authgo conserve (profil, méthodes de connexion, sessions avec IP et navigateur, passkeys, état 2FA, journal des messages),
+  **sans aucun secret** (ni hash, ni jeton, ni clé, ni secret TOTP), plus les données de ton produit via `ExportData`. Aussi disponible côté
+  serveur : `auth.ExportUserData(ctx, userID)`.
+
+## Rotation des clés de chiffrement
+
+Les secrets TOTP et les tokens des fournisseurs OAuth sont chiffrés (AES-256-GCM). Chaque secret porte l'identifiant de sa clé, donc changer de clé
+ne casse rien :
+
+1. Mets la **nouvelle** clé dans `EncryptionKey` / `TokenEncryptionKey` et l'**ancienne** dans `PreviousEncryptionKeys` / `PreviousTokenEncryptionKeys`.
+2. Déploie : tout continue de fonctionner (les anciennes données restent lisibles).
+3. Lance `report, err := auth.RotateEncryptionKeys(ctx)` : il ré-chiffre avec la nouvelle clé, par pages, sans verrou long, sans jamais écraser
+   une ligne modifiée entre-temps. Idempotent et reprenable (tu peux l'interrompre, le relancer, ou le lancer pendant que le service tourne).
+4. Quand une 2ᵉ passe donne `report.Done()` (rien n'a plus besoin de l'ancienne clé), retire-la de la config.
+
+`report.TwoFactor` / `report.OAuthTokens` comptent `Rotated`, `AlreadyCurrent`, `Unreadable` (illisible avec les clés connues : il manque une
+ancienne clé, rien n'est modifié) et `Skipped` (modifié en parallèle : relance). Les secrets écrits avant l'introduction du trousseau (sans
+identifiant de clé) sont lus, puis convertis par la rotation. Les mots de passe, jetons de session et codes de secours sont des hash, pas des
+données chiffrées : ils ne sont pas concernés.
+
 ## Hooks (à la place d'un système de plugins)
 
 ```go
@@ -251,8 +354,12 @@ Hooks: authgo.Hooks{
 | POST | `/sign-in/oauth/id-token` (mobile) | non |
 | POST | `/link-oauth`, `/link-oauth/id-token`, `/unlink-account` → `{status, revoked}` · GET `/list-accounts` | oui |
 | POST | `/two-factor/enable`, `/confirm`, `/disable`, `/regenerate-backup-codes` | oui |
-| POST | `/two-factor/verify`, `/two-factor/send-otp` (`channel`: email ou sms) | challenge en cours |
+| POST | `/two-factor/verify`, `/two-factor/send-otp` (`channel` : email, sms ou whatsapp) | challenge en cours |
 | POST | `/phone/send-code`, `/phone/verify`, `/phone/remove` | oui |
+| POST | `/sign-in/magic-link` · `/magic-link/verify` | non |
+| POST | `/sign-in/phone/send-code` · `/sign-in/phone/verify` | non |
+| POST | `/change-email`, `/delete-account`, `/export-data` | oui |
+| POST | `/change-email/confirm`, `/delete-account/confirm` (jeton reçu par email) | non |
 | POST | `/passkey/login/begin`, `/passkey/login/finish` | non |
 | POST | `/passkey/register/begin`, `/register/finish`, `/rename`, `/delete` · GET `/passkey/list` | oui |
 
@@ -260,15 +367,18 @@ Hooks: authgo.Hooks{
 
 - **Mots de passe** : argon2id (paramètres OWASP), comparaison en temps constant, faux hash si l'email n'existe pas.
 - **Sessions** : token aléatoire 256 bits, **seul son hash SHA-256 est en base** ; cookie HttpOnly, SameSite=Lax, Secure en https ; prolongation glissante ; ancienne session supprimée à la connexion. En mode bearer, aucun cookie n'est posé.
-- **CSRF / CORS** : les requêtes non-GET doivent venir d'une origine de confiance (ou n'avoir aucun cookie d'authentification : session, challenge 2FA ou état OAuth). Redirections (`callbackURL`, `redirectTo`) limitées aux origines de confiance.
+- **CSRF / CORS** : les requêtes non-GET doivent venir d'une origine de confiance (ou n'avoir aucun cookie de session). Redirections (`callbackURL`, `redirectTo`) limitées aux origines de confiance.
 - **Reset / vérification** : tokens à usage unique, hashés, consommés atomiquement ; le reset révoque toutes les sessions. Pas d'énumération d'emails.
-- **OAuth** : PKCE (S256), `state` à usage unique hashé et **lié au navigateur par un cookie** (anti login-CSRF), 10 min. Un email non vérifié par le fournisseur ne lie jamais un compte existant ; si le compte existant n'avait jamais vérifié son email (squat possible), son mot de passe, ses sessions et ses tokens sont supprimés avant liaison. Par défaut, les tokens du fournisseur ne sont pas conservés (sauf avec `StoreTokens: true`).
+- **OAuth** : PKCE (S256), `state` à usage unique hashé et **lié au navigateur par un cookie** (anti login-CSRF), 10 min. Un email non vérifié par le fournisseur ne lie jamais un compte existant ; si le compte existant n'avait jamais vérifié son email (squat possible), son mot de passe, ses sessions et ses tokens sont supprimés avant liaison. Les tokens du fournisseur ne sont pas conservés.
 - **ID token** (golang-jwt) : RS256 uniquement (pas de `none`, pas de HS256), expiration obligatoire, émetteur, audience, nonce.
 - **Retour Apple (`form_post`)** : seule exception à la règle CSRF (POST cross-site) ; protégé par le `state` à usage unique + le cookie de liaison, et la session n'est ouverte qu'au GET suivant, relié par un billet de 2 min à usage unique.
 - **Tokens du fournisseur** : chiffrés AES-256-GCM, liés au compte (données associées), jamais renvoyés par l'API ; révoqués chez le fournisseur au déliement ; rafraîchis une seule fois à la fois (bail en base).
 - **SMS** : numéros stockés seulement une fois vérifiés, plafonds d'envoi en base, destination masquée dans les réponses, code à usage unique et limité à 5 essais.
 - **2FA** : secret TOTP chiffré (AES-256-GCM) ; un code ne sert qu'une fois ; codes de secours hashés et à usage unique ; challenge de 10 min / 5 essais ; aucune session ni donnée utilisateur avant le code. Fail-closed : si `TwoFactor` est désactivé alors que des comptes l'utilisent, leur connexion est refusée, jamais contournée.
 - **Passkeys** : défi à usage unique (5 min), origine et rpId vérifiés, détection de clonage par compteur, user handle contrôlé.
+- **Lien magique / téléphone** : jeton et code hashés, usage unique (atomique), expiration, 5 essais pour un code, délai minimal entre deux envois, aucune énumération de comptes, anti-squat d'email, plafonds d'envoi en base (numéro, IP, utilisateur). La 2FA s'applique à ces connexions comme aux autres.
+- **Email, suppression, export** : mot de passe exigé s'il y en a un (sinon session récente) ; confirmation en deux temps via ton front (un scanner d'emails ne déclenche rien) ; liens de reset invalidés au changement d'email ; hook de refus avant toute suppression ; export sans aucun secret.
+- **Rotation des clés** : chaque secret chiffré porte l'identifiant de sa clé, la rotation est idempotente et n'écrase jamais une écriture concurrente.
 - **Rate limit** en mémoire sur les endpoints sensibles (avec plusieurs instances, ajoute une limite côté proxy).
 
 ## Tests
@@ -286,9 +396,13 @@ logiciel et un faux fournisseur OpenID sont fournis dans les fichiers `*_test.go
 
 ## Pas (encore) géré
 
-- **Opérateur SMS** : authgo n'embarque aucun fournisseur de SMS ; tu fournis `SMS.Send`.
-- **Plafonds SMS** : appliqués par une requête SQL unique mais sans verrou : sous très forte concurrence sur un même utilisateur, quelques envois
-  peuvent dépasser le plafond d'un cran. La limite par IP des endpoints reste en place.
+- **Organisations, rôles, invitations** : volontairement absents. authgo identifie l'utilisateur (`user.id`) ; ton produit y rattache boutiques, équipes et permissions (utilise `Hooks.OnUserCreated` / `OnUserDeleted` / `ExportData` pour rester cohérent).
+- **Opérateur SMS / WhatsApp** : authgo n'embarque aucun fournisseur ; tu fournis `SMS.Send` (le texte, la langue et le modèle WhatsApp approuvé sont à toi).
+- **Plafonds SMS** : appliqués par une requête SQL unique mais sans verrou : sous très forte concurrence, quelques envois peuvent dépasser un plafond d'un cran. La limite par IP des endpoints reste en place.
+- **Numéros recyclés** : un opérateur peut réattribuer un numéro ; le nouveau titulaire peut alors ouvrir l'ancien compte. Pour un produit sensible, combine avec la 2FA ou une passkey.
+- **Suppression définitive** : pas de corbeille ni de délai de grâce (à construire dans `BeforeUserDelete` / `OnUserDeleted` si tu en veux un).
+- **Définir un mot de passe** : pas d'endpoint dédié ; la réinitialisation de mot de passe en crée un pour un compte qui n'en a pas (le lien prouve l'email).
+- **Rate limit en mémoire** : par instance. Les envois de SMS, eux, sont plafonnés en base.
 - **Système de plugins** : voir les hooks ; pour de nouvelles routes, monte les tiennes à côté avec `auth.Middleware`.
 - **WebAuthn comme second facteur seul** : une passkey remplace le mot de passe, elle ne s'ajoute pas au TOTP.
-- **Connexion par SMS** (sans mot de passe) : le téléphone sert ici de canal de récupération 2FA, pas de méthode de connexion.
+- **Contrôle des mots de passe compromis**, verrouillage après échecs répétés, métriques : non inclus.

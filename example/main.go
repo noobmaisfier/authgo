@@ -54,6 +54,14 @@ func main() {
 			log.Fatal("AUTH_2FA_KEY invalide : ", err)
 		}
 		twoFactor = authgo.TwoFactorConfig{Enabled: true, Issuer: "MonSaaS", EncryptionKey: key}
+		// Rotation : mets l'ancienne clé ici (base64), déploie, puis lance AUTH_ROTATE_KEYS=1 une fois.
+		if old := os.Getenv("AUTH_2FA_KEY_PREVIOUS"); old != "" {
+			prev, err := base64.StdEncoding.DecodeString(old)
+			if err != nil {
+				log.Fatal("AUTH_2FA_KEY_PREVIOUS invalide : ", err)
+			}
+			twoFactor.PreviousEncryptionKeys = [][]byte{prev}
+		}
 	}
 
 	var tokenKey []byte
@@ -69,8 +77,12 @@ func main() {
 		BaseURL:        "http://localhost:8080",
 		TrustedOrigins: []string{"http://localhost:5173"}, // ton front (Vite, Next...)
 		EmailAndPassword: authgo.EmailAndPasswordConfig{
+			SendChangeEmailVerification: func(ctx context.Context, m authgo.ChangeEmailPayload) error {
+				log.Printf("[email] confirmer %s : %s", m.NewEmail, m.URL) // remplace par Resend/SES/SMTP
+				return nil
+			},
 			SendResetPassword: func(ctx context.Context, m authgo.EmailPayload) error {
-				log.Printf("[email] reset pour %s : %s", m.User.Email, m.URL) // remplace par Resend/SES/SMTP
+				log.Printf("[email] reset pour %s : %s", orEmpty(m.User.Email), m.URL) // remplace par Resend/SES/SMTP
 				return nil
 			},
 		},
@@ -80,11 +92,32 @@ func main() {
 		Passkey:   authgo.PasskeyConfig{Enabled: os.Getenv("AUTH_PASSKEYS") == "1", RPName: "MonSaaS"},
 		TwoFactor: twoFactor,
 		// SMS (vérification de numéro + 2FA) : branche ton opérateur dans Send.
-		SMS: authgo.SMSConfig{Send: func(ctx context.Context, m authgo.SMSMessage) error {
-			log.Printf("[sms] à %s (%s) : code %s", m.Phone, m.Purpose, m.Code) // remplace par Twilio, Vonage...
-			return nil
-		}},
+		SMS: authgo.SMSConfig{
+			Channels: []string{"sms", "whatsapp"},
+			Send: func(ctx context.Context, m authgo.SMSMessage) error {
+				log.Printf("[%s] à %s (%s) : code %s", m.Channel, m.Phone, m.Purpose, m.Code) // remplace par Twilio, Vonage...
+				return nil
+			},
+		},
+		// Connexion par téléphone : un compte sans email est créé au premier code valide.
+		PhoneLogin: authgo.PhoneLoginConfig{Enabled: true, AutoSignUp: true},
+		// Lien magique : le lien ouvre ta page front /magic-link?token=...
+		MagicLink: authgo.MagicLinkConfig{
+			AutoSignUp: true,
+			Send: func(ctx context.Context, m authgo.MagicLinkPayload) error {
+				log.Printf("[email] lien magique pour %s : %s", m.Email, m.URL)
+				return nil
+			},
+		},
 		Hooks: authgo.Hooks{
+			// Données de TON produit : à supprimer / exporter avec le compte.
+			OnUserDeleted: func(ctx context.Context, u authgo.User) error {
+				log.Printf("compte %s supprimé : nettoie boutiques, commandes, fichiers...", u.ID)
+				return nil
+			},
+			ExportData: func(ctx context.Context, userID string) (map[string]any, error) {
+				return map[string]any{"boutiques": []string{}, "commandes": []string{}}, nil
+			},
 			// Exemple : refuser un domaine. Toute autre erreur => USER_CREATION_REJECTED.
 			BeforeUserCreate: func(ctx context.Context, d authgo.UserDraft) error {
 				if strings.HasSuffix(d.Email, "@spam.example") {
@@ -93,7 +126,7 @@ func main() {
 				return nil
 			},
 			OnUserCreated: func(ctx context.Context, u authgo.User) error {
-				log.Printf("nouvel utilisateur %s", u.Email) // ex. créer son workspace / boutique
+				log.Printf("nouvel utilisateur %s", orEmpty(u.Email)) // ex. créer son workspace / boutique
 				return nil
 			},
 		},
@@ -102,6 +135,13 @@ func main() {
 		log.Fatal(err)
 	}
 	auth.StartCleanup(ctx, time.Hour)
+	if os.Getenv("AUTH_ROTATE_KEYS") == "1" {
+		report, err := auth.RotateEncryptionKeys(ctx)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("rotation des clés : %+v (terminée : %v)", report, report.Done())
+	}
 
 	mux := http.NewServeMux()
 	auth.Mount(mux) // /api/auth/*
@@ -114,4 +154,11 @@ func main() {
 
 	log.Println("écoute sur :8080")
 	log.Fatal(http.ListenAndServe(":8080", mux))
+}
+
+func orEmpty(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

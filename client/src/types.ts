@@ -1,7 +1,8 @@
 export interface User {
   id: string;
   name: string;
-  email: string;
+  /** null pour un compte créé par téléphone, tant qu'aucun email n'a été ajouté (`client.changeEmail`). */
+  email: string | null;
   emailVerified: boolean;
   image: string | null;
   createdAt: string;
@@ -99,6 +100,14 @@ export type AuthErrorCode =
   | "INVALID_PHONE_CODE"
   | "PHONE_IN_USE"
   | "PHONE_NOT_SET"
+  | "SAME_EMAIL"
+  | "SESSION_NOT_FRESH"
+  | "USER_DELETION_REJECTED"
+  | "MAGIC_LINK_UNAVAILABLE"
+  | "PHONE_LOGIN_UNAVAILABLE"
+  | "INVALID_CHANNEL"
+  | "EMAIL_NOT_SET"
+  | "LAST_LOGIN_METHOD"
   | "NOT_FOUND"
   | "INTERNAL_ERROR"
   | "NETWORK_ERROR"
@@ -157,3 +166,27 @@ export interface SessionState {
   /** true tant que la première lecture de session n'est pas terminée. */
   isPending: boolean;
 }
+
+/** Résultat de deleteAccount / confirmDeleteAccount. */
+export interface DeleteAccountResponse {
+  status: boolean;
+  /** Le compte est supprimé. */
+  deleted: boolean;
+  /** Un email de confirmation a été envoyé : le compte sera supprimé au clic (voir confirmDeleteAccount). */
+  confirmationSent: boolean;
+}
+
+/** Tout ce qu'authgo conserve sur l'utilisateur, sans aucun secret ; `app` = données de ton produit. */
+export interface UserExport {
+  exportedAt: string;
+  user: User;
+  accounts: Account[];
+  sessions: Session[];
+  passkeys: Passkey[];
+  twoFactor: { enabled: boolean; backupCodesRemaining: number; trustedDevices: number };
+  messages: { purpose: string; sentAt: string }[];
+  app?: Record<string, unknown>;
+}
+
+/** Canal d'envoi d'un code par téléphone (selon ce que le serveur autorise). */
+export type PhoneChannel = "sms" | "whatsapp";

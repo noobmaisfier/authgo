@@ -258,7 +258,7 @@ func (a *Auth) handleUnlinkAccount(w http.ResponseWriter, r *http.Request) error
 	}
 	// Les tokens doivent être lus avant la suppression de la ligne.
 	providerID, tokens, tokErr := a.dbAccountTokensByID(r.Context(), req.ID, sd.User.ID)
-	n, err := a.dbDeleteAccount(r.Context(), req.ID, sd.User.ID)
+	n, err := a.dbDeleteAccount(r.Context(), req.ID, sd.User.ID, a.cfg.PhoneLogin.Enabled, a.cfg.MagicLink.Send != nil)
 	if err != nil {
 		return err
 	}

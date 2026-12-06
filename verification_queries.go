@@ -12,6 +12,8 @@ const (
 	kindTrustedDevice = "trusted_device"
 	kindTwoFactorOTP  = "two_factor_otp"
 	kindOAuthTicket   = "oauth_ticket"
+	kindChangeEmail   = "change_email"
+	kindDeleteAccount = "delete_account"
 	kindPhoneVerify   = "phone_verify"
 )
 
@@ -25,8 +27,10 @@ func (a *Auth) dbReplaceVerification(ctx context.Context, userID, kind, tokenHas
 	return err
 }
 
-// dbConsumeResetPassword, en une seule requête atomique : consomme le token, change le
-// mot de passe et révoque toutes les sessions. pgx.ErrNoRows si le token est invalide/expiré.
+// dbConsumeResetPassword, en une seule requête atomique : consomme le token, définit le mot de passe et révoque
+// toutes les sessions. Le lien prouve que l'utilisateur possède l'email : l'email devient vérifié, et le compte
+// « mot de passe » est créé s'il n'existe pas (compte créé par OAuth, téléphone ou lien magique, ou dont le mot de
+// passe a été retiré parce que l'email n'avait jamais été vérifié). pgx.ErrNoRows si le token est invalide/expiré.
 func (a *Auth) dbConsumeResetPassword(ctx context.Context, tokenHash, newPasswordHash string) (string, error) {
 	var userID string
 	err := a.db.QueryRow(ctx, `
@@ -34,9 +38,14 @@ func (a *Auth) dbConsumeResetPassword(ctx context.Context, tokenHash, newPasswor
 			DELETE FROM auth_verifications
 			WHERE token_hash = $1 AND kind = 'reset_password' AND expires_at > now()
 			RETURNING user_id
+		), u AS (
+			UPDATE auth_users SET email_verified = true, updated_at = now()
+			WHERE id IN (SELECT user_id FROM t)
 		), a AS (
-			UPDATE auth_accounts SET password_hash = $2::text, updated_at = now()
-			WHERE provider_id = 'credential' AND user_id IN (SELECT user_id FROM t)
+			INSERT INTO auth_accounts (id, user_id, provider_id, account_id, password_hash)
+			SELECT $3::text, user_id, 'credential', user_id, $2::text FROM t
+			ON CONFLICT (provider_id, account_id)
+			DO UPDATE SET password_hash = EXCLUDED.password_hash, updated_at = now()
 			RETURNING user_id
 		), s AS (
 			DELETE FROM auth_sessions WHERE user_id IN (SELECT user_id FROM a)
@@ -44,7 +53,7 @@ func (a *Auth) dbConsumeResetPassword(ctx context.Context, tokenHash, newPasswor
 			DELETE FROM auth_verifications
 			WHERE kind = 'trusted_device' AND user_id IN (SELECT user_id FROM a)
 		)
-		SELECT user_id FROM a`, tokenHash, newPasswordHash).Scan(&userID)
+		SELECT user_id FROM a`, tokenHash, newPasswordHash, randomID()).Scan(&userID)
 	return userID, err
 }
 
