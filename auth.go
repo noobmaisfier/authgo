@@ -20,9 +20,8 @@ type Auth struct {
 	cfg        Config
 	db         DB
 	dialect    q.Dialect
-	log            *slog.Logger
-	limiter        *limiter
-	accountLimiter *limiter
+	log     *slog.Logger
+	rlStore RateLimitStore
 	trusted    map[string]struct{}
 	apiURL     string // BaseURL + BasePath
 	frontURL   string // origine front par défaut (redirections)
@@ -54,13 +53,17 @@ func New(cfg Config) (*Auth, error) {
 		name = "__Secure-" + name
 	}
 
+	rlStore := cfg.RateLimit.Store
+	if rlStore == nil {
+		rlStore = newMemRateLimitStore()
+	}
+
 	a := &Auth{
 		cfg:        cfg,
 		db:         cfg.DB,
 		dialect:    q.Dialect{Version: q.PG18},
-		log:            cfg.Logger,
-		limiter:        newLimiter(cfg.RateLimit),
-		accountLimiter: newAccountLimiter(cfg.RateLimit),
+		log:        cfg.Logger,
+		rlStore:    rlStore,
 		trusted:    map[string]struct{}{},
 		apiURL:     cfg.BaseURL + cfg.BasePath,
 		frontURL:   originOf(cfg.BaseURL),

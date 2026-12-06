@@ -93,24 +93,24 @@ func (a *Auth) signIn(ctx context.Context, req signInRequest) (User, error) {
 		return User{}, ErrInvalidCredentials
 	}
 	accKey := "signin:" + email
-	if !a.accountLimiter.check(accKey) {
+	if !a.accountAllowed(ctx, accKey) {
 		return User{}, ErrTooManyRequests
 	}
 
 	user, hash, err := a.dbCredentialByEmail(ctx, email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		verifyPassword(req.Password, a.dummyHash) // même coût que pour un vrai compte
-		a.accountLimiter.fail(accKey)
+		a.accountFail(ctx, accKey)
 		return User{}, ErrInvalidCredentials
 	}
 	if err != nil {
 		return User{}, err
 	}
 	if !verifyPassword(req.Password, hash) {
-		a.accountLimiter.fail(accKey)
+		a.accountFail(ctx, accKey)
 		return User{}, ErrInvalidCredentials
 	}
-	a.accountLimiter.reset(accKey)
+	a.accountReset(ctx, accKey)
 
 	if a.cfg.EmailAndPassword.RequireEmailVerification && !user.EmailVerified {
 		if err := a.sendVerification(ctx, user, ""); err != nil {
@@ -123,7 +123,7 @@ func (a *Auth) signIn(ctx context.Context, req signInRequest) (User, error) {
 
 func (a *Auth) changePassword(ctx context.Context, sd *SessionData, req changePasswordRequest) error {
 	accKey := "chpw:" + sd.User.ID.String()
-	if !a.accountLimiter.check(accKey) {
+	if !a.accountAllowed(ctx, accKey) {
 		return ErrTooManyRequests
 	}
 	current, err := a.dbCredentialHash(ctx, sd.User.ID)
@@ -134,10 +134,10 @@ func (a *Auth) changePassword(ctx context.Context, sd *SessionData, req changePa
 		return err
 	}
 	if !verifyPassword(req.CurrentPassword, current) {
-		a.accountLimiter.fail(accKey)
+		a.accountFail(ctx, accKey)
 		return ErrInvalidPassword
 	}
-	a.accountLimiter.reset(accKey)
+	a.accountReset(ctx, accKey)
 	if err := a.validatePassword(req.NewPassword); err != nil {
 		return err
 	}

@@ -251,12 +251,21 @@ type EmailPayload struct {
 	Token string
 }
 
+// RateLimitStore permet de brancher un backend partagé (ex. Redis, PostgreSQL) pour le rate limiting
+// et le verrouillage par compte en multi-instances. S'il est nil, un store en mémoire borné est utilisé.
+type RateLimitStore interface {
+	Allow(ctx context.Context, key string, max int, window time.Duration) (allowed bool, err error)
+	Blocked(ctx context.Context, key string, max int, window time.Duration) (blocked bool, err error)
+	Reset(ctx context.Context, key string) error
+}
+
 type RateLimitConfig struct {
 	Disabled      bool
-	Window        time.Duration // défaut 1 min (par IP + endpoint)
-	Max           int           // défaut 10 requêtes / fenêtre / IP / endpoint sensible
-	AccountWindow time.Duration // défaut 15 min (fenêtre de blocage par compte après échecs)
-	AccountMax    int           // défaut 10 échecs / fenêtre / compte
+	Window        time.Duration  // défaut 1 min (par IP + endpoint)
+	Max           int            // défaut 10 requêtes / fenêtre / IP / endpoint sensible
+	AccountWindow time.Duration  // défaut 15 min (fenêtre de blocage par compte après échecs)
+	AccountMax    int            // défaut 10 échecs / fenêtre / compte
+	Store         RateLimitStore // optionnel : backend partagé (nil = mémoire par processus)
 }
 
 type Hooks struct {

@@ -381,7 +381,19 @@ Hooks: authgo.Hooks{
 - **Lien magique / téléphone** : jeton et code hashés, usage unique (atomique), expiration, 5 essais pour un code, délai minimal entre deux envois, aucune énumération de comptes, anti-squat d'email, plafonds d'envoi en base (numéro, IP, utilisateur). La 2FA s'applique à ces connexions comme aux autres.
 - **Email, suppression, export** : mot de passe exigé s'il y en a un (sinon session récente) ; confirmation en deux temps via ton front (un scanner d'emails ne déclenche rien) ; liens de reset invalidés au changement d'email ; hook de refus avant toute suppression ; export sans aucun secret.
 - **Rotation des clés** : chaque secret chiffré porte l'identifiant de sa clé, la rotation est idempotente et n'écrase jamais une écriture concurrente.
-- **Rate limit** en mémoire sur les endpoints sensibles (avec plusieurs instances, ajoute une limite côté proxy).
+- **Rate limit & lockout par compte** : limitation en mémoire bornée (ou via un `RateLimitConfig.Store` partagé type Redis) sur les endpoints sensibles, plus blocage temporaire par compte après échecs répétés (`AccountWindow` / `AccountMax`).
+
+## Recommandations production (CDN, reverse proxy & multi-instances)
+
+- **CDN / Reverse proxy (`TrustProxyHeaders` et `TrustedProxyCount`)** :
+  - N'active `TrustProxyHeaders: true` **que** si l'application n'est joignable qu'à travers ton proxy/CDN (sinon un client peut forger son IP).
+  - Règle `TrustedProxyCount` au nombre exact de proxies de confiance traversés (ex. `1` derrière Nginx seul, `2` derrière Cloudflare + Nginx) : `authgo` lit `X-Real-IP` (si valide) en priorité, puis `X-Forwarded-For` **depuis la droite** pour ignorer tout préfixe injecté par le client.
+- **Rate limit au niveau du CDN / WAF** :
+  - Place un rate limit IP en bordure (Cloudflare, Nginx `limit_req`, Caddy, Envoy) sur `/api/auth/*` — en particulier `/sign-in/email`, `/sign-up/email` et `/change-password` — afin d'absorber les rafales avant qu'elles n'atteignent Go ou Argon2id (~19 MiB par vérification).
+  - Configure le CDN pour **ne jamais mettre en cache** les routes `/api/auth/*` (en plus du `Cache-Control: no-store` renvoyé par `authgo`) et pour transmettre les cookies d'auth (`auth_session`, `auth_2fa`, `auth_oauth_state`, `auth_trusted_device`) ainsi que les en-têtes `Origin` et `X-Auth-Bearer`.
+- **Déploiement multi-instances (`RateLimitConfig.Store`)** :
+  - Le store en mémoire par défaut est borné (100 000 clés max) et isolé par processus.
+  - Si tu déploies plusieurs réplicas derrière un load balancer, implémente l'interface optionnelle `RateLimitStore` (`Allow`, `Blocked`, `Reset`) sur Redis ou PostgreSQL pour partager les compteurs par IP et le verrouillage par compte entre toutes les instances.
 
 ## Tests
 
@@ -404,7 +416,7 @@ logiciel et un faux fournisseur OpenID sont fournis dans les fichiers `*_test.go
 - **Numéros recyclés** : un opérateur peut réattribuer un numéro ; le nouveau titulaire peut alors ouvrir l'ancien compte. Pour un produit sensible, combine avec la 2FA ou une passkey.
 - **Suppression définitive** : pas de corbeille ni de délai de grâce (à construire dans `BeforeUserDelete` / `OnUserDeleted` si tu en veux un).
 - **Définir un mot de passe** : pas d'endpoint dédié ; la réinitialisation de mot de passe en crée un pour un compte qui n'en a pas (le lien prouve l'email).
-- **Rate limit en mémoire** : par instance. Les envois de SMS, eux, sont plafonnés en base.
+- **Rate limit par défaut en mémoire** : par processus (implémente `RateLimitConfig.Store` pour partager les compteurs entre instances). Les envois de SMS, eux, sont plafonnés en base.
 - **Système de plugins** : voir les hooks ; pour de nouvelles routes, monte les tiennes à côté avec `auth.Middleware`.
 - **WebAuthn comme second facteur seul** : une passkey remplace le mot de passe, elle ne s'ajoute pas au TOTP.
-- **Contrôle des mots de passe compromis**, verrouillage après échecs répétés, métriques : non inclus.
+- **Contrôle des mots de passe compromis**, métriques : non inclus.

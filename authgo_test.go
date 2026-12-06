@@ -410,3 +410,41 @@ func TestSecurityHardening(t *testing.T) {
 		t.Fatalf("trusted_device non révoqué après change-password : %d", n)
 	}
 }
+
+type spyRateLimitStore struct {
+	allowCalls   int
+	blockedCalls int
+	resetCalls   int
+	err          error
+}
+
+func (s *spyRateLimitStore) Allow(context.Context, string, int, time.Duration) (bool, error) {
+	s.allowCalls++
+	return s.err == nil, s.err
+}
+
+func (s *spyRateLimitStore) Blocked(context.Context, string, int, time.Duration) (bool, error) {
+	s.blockedCalls++
+	return false, s.err
+}
+
+func (s *spyRateLimitStore) Reset(context.Context, string) error {
+	s.resetCalls++
+	return s.err
+}
+
+func TestCustomRateLimitStore(t *testing.T) {
+	spy := &spyRateLimitStore{}
+	e := newEnv(t, func(c *Config) {
+		c.RateLimit = RateLimitConfig{Window: time.Minute, Max: 10, Store: spy}
+	})
+	e.signUp(e.c, "spy@example.com", pw)
+	e.newClient().wantStatus(200, "POST", "/sign-in/email", map[string]string{"email": "spy@example.com", "password": pw})
+	if spy.allowCalls == 0 || spy.blockedCalls == 0 || spy.resetCalls == 0 {
+		t.Fatalf("store custom non appelé : %+v", spy)
+	}
+
+	// En cas d'erreur du store (ex. Redis indisponible), fail-open
+	spy.err = errors.New("redis down")
+	e.newClient().wantStatus(200, "POST", "/sign-in/email", map[string]string{"email": "spy@example.com", "password": pw})
+}

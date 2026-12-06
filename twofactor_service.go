@@ -100,7 +100,7 @@ func (a *Auth) twoFactorEnable(ctx context.Context, user User) (twoFactorSetupRe
 // verifyTOTP vérifie un code et le consomme (anti-rejeu).
 func (a *Auth) verifyTOTP(ctx context.Context, userID UserID, code string) error {
 	accKey := "totp:" + userID.String()
-	if !a.accountLimiter.check(accKey) {
+	if !a.accountAllowed(ctx, accKey) {
 		return ErrTooManyRequests
 	}
 	enc, last, err := a.dbTwoFactor(ctx, userID)
@@ -116,7 +116,7 @@ func (a *Auth) verifyTOTP(ctx context.Context, userID UserID, code string) error
 	}
 	step, ok := totpMatch(secret, code, time.Now())
 	if !ok || step <= last {
-		a.accountLimiter.fail(accKey)
+		a.accountFail(ctx, accKey)
 		return ErrInvalidTwoFactorCode
 	}
 	advanced, err := a.dbAdvanceTOTPStep(ctx, userID, step)
@@ -124,10 +124,10 @@ func (a *Auth) verifyTOTP(ctx context.Context, userID UserID, code string) error
 		return err
 	}
 	if !advanced {
-		a.accountLimiter.fail(accKey)
+		a.accountFail(ctx, accKey)
 		return ErrInvalidTwoFactorCode
 	}
-	a.accountLimiter.reset(accKey)
+	a.accountReset(ctx, accKey)
 	return nil
 }
 
