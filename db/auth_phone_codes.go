@@ -51,6 +51,11 @@ func (t AuthPhoneCodesT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.Phone, t.CodeHash, t.Attempts, t.ExpiresAt, t.CreatedAt}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthPhoneCode.
+func (t AuthPhoneCodesT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.Phone, t.CodeHash, t.Attempts, t.ExpiresAt, t.CreatedAt}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthPhoneCodesT.All(), so rows scan without reflection.
 func (r *AuthPhoneCode) ScanTargets() []any {
@@ -61,7 +66,9 @@ func (r *AuthPhoneCode) ScanTargets() []any {
 var AuthPhoneCodesAuthPhoneCodesPkey = qlx.Constraint{Name: "auth_phone_codes_pkey"}
 
 // AuthPhoneCodeInsert is a row to insert. Build it with NewAuthPhoneCodeInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthPhoneCodeInsert struct{ as []qlx.Assignment }
 
 // NewAuthPhoneCodeInsert starts an insert with its required columns.

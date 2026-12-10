@@ -1,6 +1,6 @@
 # authgo — Full Reference
 
-Go 1.27+ · PostgreSQL (`pgx/v5`, `qlx` v1.6.0) · TypeScript Client (`authgo-client`)
+Go 1.27+ · PostgreSQL (`pgx/v5`, `qlx` v1.7.0) · TypeScript Client (`authgo-client`)
 
 Pure-Go authentication library for PostgreSQL with standard `net/http` handlers, opaque hash-encoded IDs (`qt.ID` base58), Argon2id password hashing, dual cookie/bearer sessions, CSRF protection, OAuth 2.0 + PKCE + Apple `form_post` + native ID tokens, TOTP 2FA + backup codes + email/SMS OTP + trusted devices, WebAuthn Passkeys, Magic Link, Phone/SMS login, account lifecycle (email change, deletion, GDPR JSON export), encryption key rotation, bounded rate limiting + per-account lockout, and a typed TypeScript + React client.
 

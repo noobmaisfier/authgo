@@ -13,7 +13,7 @@ import (
 func (a *Auth) dbUserByPhone(ctx context.Context, phone string) (User, error) {
 	u := db.AuthUsers
 	row, err := queryOne[userRow](ctx, a.db, a.dialect,
-		q.Select(userSelectCols(u)...).From(u).Where(u.PhoneNumber.Eq(qt.Some(phone))))
+		q.Select(userCols(u).Select()...).From(u).Where(u.PhoneNumber.Eq(qt.Some(phone))))
 	if err != nil {
 		return User{}, err
 	}
@@ -54,13 +54,10 @@ func (a *Auth) dbPhoneCodeAttempt(ctx context.Context, phone string) (string, er
 // dbPhoneCodeConsume : consomme le code de façon atomique.
 func (a *Auth) dbPhoneCodeConsume(ctx context.Context, phone, codeHash string) (bool, error) {
 	pc := db.AuthPhoneCodes
-	tag, err := a.exec(ctx,
+	n, err := a.execAffected(ctx,
 		q.DeleteFrom(pc).
 			Where(pc.Phone.Eq(phone), pc.CodeHash.Eq(codeHash), pc.ExpiresAt.GtX(pg.Now())))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
+	return n == 1, err
 }
 
 // dbInsertPhoneUser : compte créé par téléphone, sans email.
@@ -72,7 +69,7 @@ func (a *Auth) dbInsertPhoneUser(ctx context.Context, name, phone string) (User,
 				u.Name.To(name),
 				u.PhoneNumber.To(qt.Some(phone)),
 			).
-			Returning(userReturningCols(u)...))
+			Returning(userCols(u).Returning()...))
 	if err != nil {
 		return User{}, err
 	}

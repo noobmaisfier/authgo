@@ -19,14 +19,12 @@ var (
 		return pgxexec.NewStatic2[bool](
 			q.Dialect{Version: q.PG18},
 			q.Tagged("is_trusted_device",
-				q.Select(q.Test(q.Exists(
-					q.Select(q.Val(1)).From(v).Where(
-						v.TokenHash.EqX(pTrustedTokenHash),
-						v.Kind.Eq(kindTrustedDevice),
-						v.UserID.EqX(pUserID),
-						v.ExpiresAt.GtX(pg.Now()),
-					),
-				)))),
+				q.SelectExists(v,
+					v.TokenHash.EqX(pTrustedTokenHash),
+					v.Kind.Eq(kindTrustedDevice),
+					v.UserID.EqX(pUserID),
+					v.ExpiresAt.GtX(pg.Now()),
+				)),
 			pTrustedTokenHash, pUserID,
 		)
 	}()
@@ -73,14 +71,11 @@ func (a *Auth) dbTwoFactor(ctx context.Context, userID UserID) (secretEnc string
 // dbAdvanceTOTPStep n'avance que si le pas est strictement supérieur : un code ne sert qu'une fois.
 func (a *Auth) dbAdvanceTOTPStep(ctx context.Context, userID UserID, step int64) (bool, error) {
 	tf := db.AuthTwoFactor
-	tag, err := a.exec(ctx,
+	n, err := a.execAffected(ctx,
 		q.Update(tf).
 			Set(tf.LastStep.To(step)).
 			Where(tf.UserID.Eq(userID), tf.LastStep.Lt(step)))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
+	return n == 1, err
 }
 
 func (a *Auth) dbSetTwoFactorEnabled(ctx context.Context, userID UserID, enabled bool) error {
@@ -119,16 +114,13 @@ func (a *Auth) dbSetBackupCodes(ctx context.Context, userID UserID, hashes []str
 // dbConsumeBackupCode retire le code du tableau, atomiquement : usage unique.
 func (a *Auth) dbConsumeBackupCode(ctx context.Context, userID UserID, codeHash string) (bool, error) {
 	tf := db.AuthTwoFactor
-	tag, err := a.exec(ctx,
+	n, err := a.execAffected(ctx,
 		q.Update(tf).
 			Set(tf.BackupCodesHash.ToX(
 				q.FuncCall[[]string]("pg_catalog", "array_remove", q.Arg(tf.BackupCodesHash), q.Arg(q.Val(codeHash))),
 			)).
 			Where(tf.UserID.Eq(userID), tf.BackupCodesHash.Has(codeHash)))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
+	return n == 1, err
 }
 
 func (a *Auth) dbInsertVerification(ctx context.Context, userID UserID, kind, tokenHash string, expiresAt time.Time) error {
@@ -174,17 +166,14 @@ func (a *Auth) dbChallengeUser(ctx context.Context, tokenHash string) (UserID, e
 // dbConsumeOTP : usage unique, atomique.
 func (a *Auth) dbConsumeOTP(ctx context.Context, userID UserID, codeHash string) (bool, error) {
 	v := db.AuthVerifications
-	tag, err := a.exec(ctx,
+	n, err := a.execAffected(ctx,
 		q.DeleteFrom(v).Where(
 			v.UserID.Eq(userID),
 			v.Kind.Eq(kindTwoFactorOTP),
 			v.TokenHash.Eq(codeHash),
 			v.ExpiresAt.GtX(pg.Now()),
 		))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
+	return n == 1, err
 }
 
 func (a *Auth) dbDeleteVerificationByHash(ctx context.Context, tokenHash string) error {

@@ -57,6 +57,11 @@ func (t AuthWebauthnChallengesT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.IDHash, t.Kind, t.UserID, t.Session, t.Name, t.ExpiresAt}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthWebauthnChallenge.
+func (t AuthWebauthnChallengesT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.IDHash, t.Kind, t.UserID, t.Session, t.Name, t.ExpiresAt}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthWebauthnChallengesT.All(), so rows scan without reflection.
 func (r *AuthWebauthnChallenge) ScanTargets() []any {
@@ -72,7 +77,9 @@ func (t AuthWebauthnChallengesT) FKAuthWebauthnChallengesUserIDFkey(to AuthUsers
 }
 
 // AuthWebauthnChallengeInsert is a row to insert. Build it with NewAuthWebauthnChallengeInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthWebauthnChallengeInsert struct{ as []qlx.Assignment }
 
 // NewAuthWebauthnChallengeInsert starts an insert with its required columns.

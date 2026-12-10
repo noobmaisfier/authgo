@@ -68,6 +68,11 @@ func (t AuthPasskeysT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.ID, t.UserID, t.Name, t.CredentialID, t.Credential, t.CreatedAt, t.LastUsedAt}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthPasskey.
+func (t AuthPasskeysT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.ID, t.UserID, t.Name, t.CredentialID, t.Credential, t.CreatedAt, t.LastUsedAt}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthPasskeysT.All(), so rows scan without reflection.
 func (r *AuthPasskey) ScanTargets() []any {
@@ -86,7 +91,9 @@ func (t AuthPasskeysT) FKAuthPasskeysUserIDFkey(to AuthUsersT) qlx.ForeignKey {
 }
 
 // AuthPasskeyInsert is a row to insert. Build it with NewAuthPasskeyInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthPasskeyInsert struct{ as []qlx.Assignment }
 
 // NewAuthPasskeyInsert starts an insert with its required columns.

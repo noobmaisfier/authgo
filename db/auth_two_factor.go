@@ -51,6 +51,11 @@ func (t AuthTwoFactorT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.UserID, t.SecretEnc, t.BackupCodesHash, t.LastStep, t.CreatedAt}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthTwoFactorRow.
+func (t AuthTwoFactorT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.UserID, t.SecretEnc, t.BackupCodesHash, t.LastStep, t.CreatedAt}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthTwoFactorT.All(), so rows scan without reflection.
 func (r *AuthTwoFactorRow) ScanTargets() []any {
@@ -66,7 +71,9 @@ func (t AuthTwoFactorT) FKAuthTwoFactorUserIDFkey(to AuthUsersT) qlx.ForeignKey 
 }
 
 // AuthTwoFactorRowInsert is a row to insert. Build it with NewAuthTwoFactorRowInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthTwoFactorRowInsert struct{ as []qlx.Assignment }
 
 // NewAuthTwoFactorRowInsert starts an insert with its required columns.

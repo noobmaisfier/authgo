@@ -63,6 +63,11 @@ func (t AuthOauthStatesT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.StateHash, t.Provider, t.CodeVerifier, t.CallbackURL, t.ErrorCallbackURL, t.NewUserCallbackURL, t.LinkUserID, t.ExpiresAt, t.CreatedAt}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthOauthState.
+func (t AuthOauthStatesT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.StateHash, t.Provider, t.CodeVerifier, t.CallbackURL, t.ErrorCallbackURL, t.NewUserCallbackURL, t.LinkUserID, t.ExpiresAt, t.CreatedAt}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthOauthStatesT.All(), so rows scan without reflection.
 func (r *AuthOauthState) ScanTargets() []any {
@@ -78,7 +83,9 @@ func (t AuthOauthStatesT) FKAuthOauthStatesLinkUserIDFkey(to AuthUsersT) qlx.For
 }
 
 // AuthOauthStateInsert is a row to insert. Build it with NewAuthOauthStateInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthOauthStateInsert struct{ as []qlx.Assignment }
 
 // NewAuthOauthStateInsert starts an insert with its required columns.

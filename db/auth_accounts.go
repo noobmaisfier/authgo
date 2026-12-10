@@ -82,6 +82,11 @@ func (t AuthAccountsT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.ID, t.UserID, t.ProviderID, t.AccountID, t.PasswordHash, t.CreatedAt, t.UpdatedAt, t.AccessTokenEnc, t.RefreshTokenEnc, t.AccessTokenExpiresAt, t.Scope, t.RefreshLockUntil}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthAccount.
+func (t AuthAccountsT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.ID, t.UserID, t.ProviderID, t.AccountID, t.PasswordHash, t.CreatedAt, t.UpdatedAt, t.AccessTokenEnc, t.RefreshTokenEnc, t.AccessTokenExpiresAt, t.Scope, t.RefreshLockUntil}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthAccountsT.All(), so rows scan without reflection.
 func (r *AuthAccount) ScanTargets() []any {
@@ -100,7 +105,9 @@ func (t AuthAccountsT) FKAuthAccountsUserIDFkey(to AuthUsersT) qlx.ForeignKey {
 }
 
 // AuthAccountInsert is a row to insert. Build it with NewAuthAccountInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthAccountInsert struct{ as []qlx.Assignment }
 
 // NewAuthAccountInsert starts an insert with its required columns.

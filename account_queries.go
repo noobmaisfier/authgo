@@ -35,10 +35,7 @@ type messageLogRow struct {
 
 func (a *Auth) dbEmailTaken(ctx context.Context, email string, exceptUserID UserID) (bool, error) {
 	u := db.AuthUsers
-	return queryOne[bool](ctx, a.db, a.dialect,
-		q.Select(q.Test(q.Exists(
-			q.Select(q.Val(1)).From(u).Where(u.Email.Eq(qt.Some(email)), u.ID.Ne(exceptUserID)),
-		))))
+	return a.exists(ctx, u, u.Email.Eq(qt.Some(email)), u.ID.Ne(exceptUserID))
 }
 
 // dbConsumeVerificationData : usage unique, avec les données associées. pgx.ErrNoRows si invalide ou expiré.
@@ -84,11 +81,7 @@ func (a *Auth) dbApplyEmailChange(ctx context.Context, userID UserID, newEmail s
 // dbDeleteUser supprime l'utilisateur ; les sessions, comptes, passkeys, secrets 2FA, jetons... partent en cascade.
 func (a *Auth) dbDeleteUser(ctx context.Context, userID UserID) (int64, error) {
 	u := db.AuthUsers
-	tag, err := a.exec(ctx, q.DeleteFrom(u).Where(u.ID.Eq(userID)))
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
+	return a.execAffected(ctx, q.DeleteFrom(u).Where(u.ID.Eq(userID)))
 }
 
 type accountTokens struct {

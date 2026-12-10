@@ -117,14 +117,10 @@ func (a *Auth) dbTouchPasskey(ctx context.Context, credentialID, credential []by
 
 func (a *Auth) dbRenamePasskey(ctx context.Context, id PasskeyID, userID UserID, name string) (int64, error) {
 	pk := db.AuthPasskeys
-	tag, err := a.exec(ctx,
+	return a.execAffected(ctx,
 		q.Update(pk).
 			Set(pk.Name.To(name)).
 			Where(pk.ID.Eq(id), pk.UserID.Eq(userID)))
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
 }
 
 // dbDeletePasskey refuse de supprimer la dernière méthode de connexion utilisable.
@@ -133,7 +129,7 @@ func (a *Auth) dbDeletePasskey(ctx context.Context, id PasskeyID, userID UserID,
 	o := db.AuthPasskeys.As("o")
 	acc := db.AuthAccounts.As("a")
 	u := db.AuthUsers.As("u")
-	tag, err := a.exec(ctx,
+	return a.execAffected(ctx,
 		q.DeleteFrom(p).
 			Where(
 				p.ID.Eq(id),
@@ -148,8 +144,4 @@ func (a *Auth) dbDeletePasskey(ctx context.Context, id PasskeyID, userID UserID,
 					q.If(magicLink, q.Exists(q.Select(q.Val(1)).From(u).Where(u.ID.Eq(userID), u.Email.IsNotNull()))),
 				),
 			))
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
 }

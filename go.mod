@@ -8,8 +8,8 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/noobmaisfier/qlx v1.6.0
-	github.com/noobmaisfier/qlx/pgxexec v1.6.0
+	github.com/noobmaisfier/qlx v1.7.0
+	github.com/noobmaisfier/qlx/pgxexec v1.7.0
 	golang.org/x/crypto v0.60.0
 )
 

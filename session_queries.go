@@ -101,6 +101,10 @@ type sessionWithUserRow struct {
 	PhoneNumber      qt.Null[string]
 }
 
+func sessionCols(s db.AuthSessionsT) q.ColList {
+	return q.Cols(s.ID, s.UserID, s.ExpiresAt, s.IPAddress, s.UserAgent, s.CreatedAt, s.UpdatedAt)
+}
+
 func (a *Auth) dbInsertSession(ctx context.Context, s *Session, tokenHash string) error {
 	t := db.AuthSessions
 	row, err := queryOne[sessionRow](ctx, a.db, a.dialect,
@@ -112,7 +116,7 @@ func (a *Auth) dbInsertSession(ctx context.Context, s *Session, tokenHash string
 				t.IPAddress.To(qt.FromPtr(s.IPAddress)),
 				t.UserAgent.To(qt.FromPtr(s.UserAgent)),
 			).
-			Returning(t.ID, t.UserID, t.ExpiresAt, t.IPAddress, t.UserAgent, t.CreatedAt, t.UpdatedAt))
+			Returning(sessionCols(t).Returning()...))
 	if err != nil {
 		return err
 	}
@@ -161,11 +165,7 @@ func (a *Auth) dbDeleteSessionByHash(ctx context.Context, hash string) error {
 
 func (a *Auth) dbDeleteSession(ctx context.Context, id SessionID, userID UserID) (int64, error) {
 	s := db.AuthSessions
-	tag, err := a.exec(ctx, q.DeleteFrom(s).Where(s.ID.Eq(id), s.UserID.Eq(userID)))
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
+	return a.execAffected(ctx, q.DeleteFrom(s).Where(s.ID.Eq(id), s.UserID.Eq(userID)))
 }
 
 func (a *Auth) dbDeleteOtherSessions(ctx context.Context, userID UserID, keepID SessionID) error {
@@ -177,7 +177,7 @@ func (a *Auth) dbDeleteOtherSessions(ctx context.Context, userID UserID, keepID 
 func (a *Auth) dbListSessions(ctx context.Context, userID UserID) ([]Session, error) {
 	s := db.AuthSessions
 	rows, err := queryAll[sessionRow](ctx, a.db, a.dialect,
-		q.Select(s.ID, s.UserID, s.ExpiresAt, s.IPAddress, s.UserAgent, s.CreatedAt, s.UpdatedAt).
+		q.Select(sessionCols(s).Select()...).
 			From(s).
 			Where(s.UserID.Eq(userID), s.ExpiresAt.GtX(pg.Now())).
 			OrderBy(s.CreatedAt.Desc()))

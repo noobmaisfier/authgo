@@ -12,6 +12,7 @@ coverage.txt
 client/node_modules/
 client/dist/
 *.tsbuildinfo
+*.tgz
 
 # Environnement et secrets
 .env

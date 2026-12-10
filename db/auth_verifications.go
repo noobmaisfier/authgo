@@ -70,6 +70,11 @@ func (t AuthVerificationsT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.ID, t.UserID, t.Kind, t.TokenHash, t.ExpiresAt, t.CreatedAt, t.Attempts, t.Data}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthVerification.
+func (t AuthVerificationsT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.ID, t.UserID, t.Kind, t.TokenHash, t.ExpiresAt, t.CreatedAt, t.Attempts, t.Data}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthVerificationsT.All(), so rows scan without reflection.
 func (r *AuthVerification) ScanTargets() []any {
@@ -88,7 +93,9 @@ func (t AuthVerificationsT) FKAuthVerificationsUserIDFkey(to AuthUsersT) qlx.For
 }
 
 // AuthVerificationInsert is a row to insert. Build it with NewAuthVerificationInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthVerificationInsert struct{ as []qlx.Assignment }
 
 // NewAuthVerificationInsert starts an insert with its required columns.

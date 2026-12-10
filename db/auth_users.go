@@ -73,6 +73,11 @@ func (t AuthUsersT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.ID, t.Name, t.Email, t.EmailVerified, t.Image, t.CreatedAt, t.UpdatedAt, t.TwoFactorEnabled, t.PhoneNumber}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthUser.
+func (t AuthUsersT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.ID, t.Name, t.Email, t.EmailVerified, t.Image, t.CreatedAt, t.UpdatedAt, t.TwoFactorEnabled, t.PhoneNumber}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthUsersT.All(), so rows scan without reflection.
 func (r *AuthUser) ScanTargets() []any {
@@ -86,7 +91,9 @@ var AuthUsersAuthUsersEmailKey = qlx.Constraint{Name: "auth_users_email_key"}
 var AuthUsersAuthUsersPkey = qlx.Constraint{Name: "auth_users_pkey"}
 
 // AuthUserInsert is a row to insert. Build it with NewAuthUserInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthUserInsert struct{ as []qlx.Assignment }
 
 // NewAuthUserInsert starts an insert with its required columns.

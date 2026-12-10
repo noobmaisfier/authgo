@@ -138,7 +138,7 @@ func (a *Auth) dbInsertOAuthUser(ctx context.Context, name, email string, emailV
 					u.EmailVerified.To(emailVerified),
 					u.Image.To(qt.FromPtr(image)),
 				).
-				Returning(userReturningCols(u)...))
+				Returning(userCols(u).Returning()...))
 		if err != nil {
 			return err
 		}
@@ -164,14 +164,14 @@ func (a *Auth) dbNeutralizeUnverified(ctx context.Context, userID UserID) error 
 	s := db.AuthSessions
 	v := db.AuthVerifications
 	return a.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		tag, err := execStmt(ctx, tx, a.dialect,
+		n, err := execAffectedStmt(ctx, tx, a.dialect,
 			q.Update(u).
 				Set(u.EmailVerified.To(true), u.UpdatedAt.ToX(pg.Now())).
 				Where(u.ID.Eq(userID), u.EmailVerified.IsFalse()))
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
+		if n == 0 {
 			return nil
 		}
 		if _, err := execStmt(ctx, tx, a.dialect,
@@ -211,7 +211,7 @@ func (a *Auth) dbDeleteAccount(ctx context.Context, id AccountID, userID UserID,
 	o := db.AuthAccounts.As("o")
 	pk := db.AuthPasskeys.As("pk")
 	u := db.AuthUsers.As("u")
-	tag, err := a.exec(ctx,
+	return a.execAffected(ctx,
 		q.DeleteFrom(acc).
 			Where(
 				acc.ID.Eq(id),
@@ -227,10 +227,6 @@ func (a *Auth) dbDeleteAccount(ctx context.Context, id AccountID, userID UserID,
 					q.If(magicLink, q.Exists(q.Select(q.Val(1)).From(u).Where(u.ID.Eq(userID), u.Email.IsNotNull()))),
 				),
 			))
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
 }
 
 // dbStoreAccountTokens : le refresh token existant est conservé quand le fournisseur n'en renvoie pas de nouveau.
@@ -342,7 +338,7 @@ func (a *Auth) dbClearAccountTokens(ctx context.Context, providerID, accountID s
 func (a *Auth) dbAcquireRefreshLease(ctx context.Context, providerID, accountID string, lease time.Duration) (bool, error) {
 	acc := db.AuthAccounts
 	until := time.Now().Add(lease)
-	tag, err := a.exec(ctx,
+	n, err := a.execAffected(ctx,
 		q.Update(acc).
 			Set(acc.RefreshLockUntil.To(qt.Some(until))).
 			Where(
@@ -350,10 +346,7 @@ func (a *Auth) dbAcquireRefreshLease(ctx context.Context, providerID, accountID 
 				acc.AccountID.Eq(accountID),
 				q.Or(acc.RefreshLockUntil.IsNull(), acc.RefreshLockUntil.LtX(q.Nullable(pg.Now()))),
 			))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
+	return n == 1, err
 }
 
 func (a *Auth) dbReleaseRefreshLease(ctx context.Context, providerID, accountID string) error {

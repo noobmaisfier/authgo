@@ -79,12 +79,28 @@ func (a *Auth) exec(ctx context.Context, st qlx.Statement, binds ...qlx.Binding)
 	return execStmt(ctx, a.db, a.dialect, st, binds...)
 }
 
+func (a *Auth) execAffected(ctx context.Context, st qlx.Statement, binds ...qlx.Binding) (int64, error) {
+	return execAffectedStmt(ctx, a.db, a.dialect, st, binds...)
+}
+
+func (a *Auth) exists(ctx context.Context, from qlx.FromItem, where ...qlx.Pred) (bool, error) {
+	return pgxexec.Exists(ctx, a.db, a.dialect, from, where...)
+}
+
 func execStmt(ctx context.Context, q pgxexec.Querier, d qlx.Dialect, st qlx.Statement, binds ...qlx.Binding) (pgconn.CommandTag, error) {
 	rendered, err := qlx.Render(d, st)
 	if err != nil {
 		return pgconn.CommandTag{}, err
 	}
 	return pgxexec.Exec(ctx, q, rendered, binds...)
+}
+
+func execAffectedStmt(ctx context.Context, q pgxexec.Querier, d qlx.Dialect, st qlx.Statement, binds ...qlx.Binding) (int64, error) {
+	rendered, err := qlx.Render(d, st)
+	if err != nil {
+		return 0, err
+	}
+	return pgxexec.ExecAffected(ctx, q, rendered, binds...)
 }
 
 func queryOne[R any](ctx context.Context, q pgxexec.Querier, d qlx.Dialect, st qlx.Statement, binds ...qlx.Binding) (R, error) {

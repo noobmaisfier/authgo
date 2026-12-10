@@ -70,6 +70,11 @@ func (t AuthSessionsT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.ID, t.UserID, t.TokenHash, t.ExpiresAt, t.IPAddress, t.UserAgent, t.CreatedAt, t.UpdatedAt}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthSession.
+func (t AuthSessionsT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.ID, t.UserID, t.TokenHash, t.ExpiresAt, t.IPAddress, t.UserAgent, t.CreatedAt, t.UpdatedAt}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthSessionsT.All(), so rows scan without reflection.
 func (r *AuthSession) ScanTargets() []any {
@@ -88,7 +93,9 @@ func (t AuthSessionsT) FKAuthSessionsUserIDFkey(to AuthUsersT) qlx.ForeignKey {
 }
 
 // AuthSessionInsert is a row to insert. Build it with NewAuthSessionInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthSessionInsert struct{ as []qlx.Assignment }
 
 // NewAuthSessionInsert starts an insert with its required columns.

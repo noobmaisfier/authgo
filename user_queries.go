@@ -20,7 +20,7 @@ var (
 		return pgxexec.NewStatic1[userRow](
 			q.Dialect{Version: q.PG18},
 			q.Tagged("user_by_email",
-				q.Select(userSelectCols(u)...).From(u).Where(u.Email.EqX(pUserNullEmail))),
+				q.Select(userCols(u).Select()...).From(u).Where(u.Email.EqX(pUserNullEmail))),
 			pUserNullEmail,
 		)
 	}()
@@ -30,7 +30,7 @@ var (
 		return pgxexec.NewStatic1[userRow](
 			q.Dialect{Version: q.PG18},
 			q.Tagged("user_by_id",
-				q.Select(userSelectCols(u)...).From(u).Where(u.ID.EqX(pUserID))),
+				q.Select(userCols(u).Select()...).From(u).Where(u.ID.EqX(pUserID))),
 			pUserID,
 		)
 	}()
@@ -63,18 +63,11 @@ func (r userRow) toUser() User {
 	}
 }
 
-func userSelectCols(u db.AuthUsersT) []q.Selectable {
-	return []q.Selectable{
+func userCols(u db.AuthUsersT) q.ColList {
+	return q.Cols(
 		u.ID, u.Name, u.Email, u.EmailVerified, u.Image,
 		u.CreatedAt, u.UpdatedAt, u.TwoFactorEnabled, u.PhoneNumber,
-	}
-}
-
-func userReturningCols(u db.AuthUsersT) []q.ReturningItem {
-	return []q.ReturningItem{
-		u.ID, u.Name, u.Email, u.EmailVerified, u.Image,
-		u.CreatedAt, u.UpdatedAt, u.TwoFactorEnabled, u.PhoneNumber,
-	}
+	)
 }
 
 func (a *Auth) dbUserByEmail(ctx context.Context, email string) (User, error) {
@@ -115,7 +108,7 @@ func (a *Auth) dbUpdateUser(ctx context.Context, id UserID, name, image *string)
 				u.UpdatedAt.ToX(pg.Now()),
 			).
 			Where(u.ID.Eq(id)).
-			Returning(userReturningCols(u)...))
+			Returning(userCols(u).Returning()...))
 	if err != nil {
 		return User{}, err
 	}

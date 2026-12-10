@@ -80,7 +80,7 @@ func (a *Auth) dbInsertUserWithPassword(ctx context.Context, name, email, passwo
 		row, err := queryOne[userRow](ctx, tx, a.dialect,
 			q.InsertInto(u).
 				Row(u.Name.To(name), u.Email.To(qt.Some(email))).
-				Returning(userReturningCols(u)...))
+				Returning(userCols(u).Returning()...))
 		if err != nil {
 			return err
 		}

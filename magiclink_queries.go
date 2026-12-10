@@ -21,10 +21,7 @@ type magicLinkRow struct {
 func (a *Auth) dbMagicLinkRecent(ctx context.Context, email string, within time.Duration) (bool, error) {
 	ml := db.AuthMagicLinks
 	cutoff := time.Now().Add(-within)
-	return queryOne[bool](ctx, a.db, a.dialect,
-		q.Select(q.Test(q.Exists(
-			q.Select(q.Val(1)).From(ml).Where(ml.Email.Eq(email), ml.CreatedAt.Gt(cutoff)),
-		))))
+	return a.exists(ctx, ml, ml.Email.Eq(email), ml.CreatedAt.Gt(cutoff))
 }
 
 // dbReplaceMagicLink : un seul lien valide par adresse (le nouveau remplace l'ancien).
@@ -69,7 +66,7 @@ func (a *Auth) dbInsertVerifiedEmailUser(ctx context.Context, name, email string
 				u.Email.To(qt.Some(email)),
 				u.EmailVerified.To(true),
 			).
-			Returning(userReturningCols(u)...))
+			Returning(userCols(u).Returning()...))
 	if err != nil {
 		return User{}, err
 	}

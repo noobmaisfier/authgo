@@ -51,6 +51,11 @@ func (t AuthMagicLinksT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.TokenHash, t.Email, t.Name, t.ExpiresAt, t.CreatedAt}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthMagicLink.
+func (t AuthMagicLinksT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.TokenHash, t.Email, t.Name, t.ExpiresAt, t.CreatedAt}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthMagicLinksT.All(), so rows scan without reflection.
 func (r *AuthMagicLink) ScanTargets() []any {
@@ -61,7 +66,9 @@ func (r *AuthMagicLink) ScanTargets() []any {
 var AuthMagicLinksAuthMagicLinksPkey = qlx.Constraint{Name: "auth_magic_links_pkey"}
 
 // AuthMagicLinkInsert is a row to insert. Build it with NewAuthMagicLinkInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthMagicLinkInsert struct{ as []qlx.Assignment }
 
 // NewAuthMagicLinkInsert starts an insert with its required columns.

@@ -33,14 +33,11 @@ func (a *Auth) dbTwoFactorSecretsPage(ctx context.Context, after UserID, limit i
 // dbReplaceTwoFactorSecret : remplace seulement si la valeur n'a pas changé depuis la lecture.
 func (a *Auth) dbReplaceTwoFactorSecret(ctx context.Context, userID UserID, oldEnc, newEnc string) (bool, error) {
 	tf := db.AuthTwoFactor
-	tag, err := a.exec(ctx,
+	n, err := a.execAffected(ctx,
 		q.Update(tf).
 			Set(tf.SecretEnc.To(newEnc)).
 			Where(tf.UserID.Eq(userID), tf.SecretEnc.Eq(oldEnc)))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
+	return n == 1, err
 }
 
 //qlx:row
@@ -83,15 +80,12 @@ func (a *Auth) dbReplaceTokenSecrets(ctx context.Context, r tokenSecretRow, newA
 	} else {
 		refreshMatch = acc.RefreshTokenEnc.Eq(r.Refresh)
 	}
-	tag, err := a.exec(ctx,
+	n, err := a.execAffected(ctx,
 		q.Update(acc).
 			Set(
 				acc.AccessTokenEnc.To(qt.FromPtr(newAccess)),
 				acc.RefreshTokenEnc.To(qt.FromPtr(newRefresh)),
 			).
 			Where(acc.ID.Eq(r.ID), accessMatch, refreshMatch))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
+	return n == 1, err
 }

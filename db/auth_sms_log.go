@@ -64,6 +64,11 @@ func (t AuthSmsLogT) All() []qlx.Selectable {
 	return []qlx.Selectable{t.ID, t.UserID, t.Phone, t.Purpose, t.CreatedAt, t.IP}
 }
 
+// ReturningAll lists every column in table order, for RETURNING; scan the rows into AuthSmsLogRow.
+func (t AuthSmsLogT) ReturningAll() []qlx.ReturningItem {
+	return []qlx.ReturningItem{t.ID, t.UserID, t.Phone, t.Purpose, t.CreatedAt, t.IP}
+}
+
 // ScanTargets implements pgxexec.Scannable: pointers to the fields in the
 // order of AuthSmsLogT.All(), so rows scan without reflection.
 func (r *AuthSmsLogRow) ScanTargets() []any {
@@ -79,7 +84,9 @@ func (t AuthSmsLogT) FKAuthSmsLogUserIDFkey(to AuthUsersT) qlx.ForeignKey {
 }
 
 // AuthSmsLogRowInsert is a row to insert. Build it with NewAuthSmsLogRowInsert, which takes the columns
-// that have no default, then chain setters for the rest.
+// that have no default, then chain setters for the rest. For DTOs carrying
+// qt.Opt fields, SQL expressions (ToX), or symmetric bulk inserts, prefer
+// InsertInto(...).Row(...) or qlx.RowValues(...).
 type AuthSmsLogRowInsert struct{ as []qlx.Assignment }
 
 // NewAuthSmsLogRowInsert starts an insert with its required columns.
