@@ -1,0 +1,88 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+
+      - name: Check gofmt
+        run: test -z "$(gofmt -l .)"
+
+      - name: Build packages and example
+        run: |
+          go build ./...
+          go build -o /dev/null ./example
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Install qlx tools matching go.mod
+        run: |
+          QLX_VER="$(go list -m -f '{{.Version}}' github.com/noobmaisfier/qlx)"
+          go install "github.com/noobmaisfier/qlx/cmd/qlx@${QLX_VER}"
+          go install "github.com/noobmaisfier/qlx/analyzer/cmd/qlxvet@${QLX_VER}"
+
+      - name: Check generated db package
+        run: qlx check
+
+      - name: Run qlxvet analyzer
+        run: go vet -vettool="$(which qlxvet)" ./...
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ["16", "17", "18", "19"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_PASSWORD: authgo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:authgo@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - name: Run Go tests (unit + PostgreSQL ${{ matrix.pg }})
+        run: go test -race -count=1 ./...
+
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Build and check npm package
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+          npm pack --dry-run

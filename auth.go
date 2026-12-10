@@ -20,8 +20,8 @@ type Auth struct {
 	cfg        Config
 	db         DB
 	dialect    q.Dialect
-	log     *slog.Logger
-	rlStore RateLimitStore
+	log        *slog.Logger
+	rlStore    RateLimitStore
 	trusted    map[string]struct{}
 	apiURL     string // BaseURL + BasePath
 	frontURL   string // origine front par défaut (redirections)

@@ -1,0 +1,144 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to publish (e.g. v0.3.1)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as prerelease"
+        required: false
+        default: false
+        type: boolean
+      notes:
+        description: "Optional release notes body (default: generated notes)"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Verify CI and build artifacts without creating a GitHub Release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Resolve and validate release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            v="${{ github.ref_name }}"
+          else
+            v="${{ inputs.version }}"
+          fi
+          [[ "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "invalid version '$v' (expected vMAJOR.MINOR.PATCH[-suffix])" >&2
+            exit 2
+          }
+          git rev-parse -q --verify "refs/tags/$v^{commit}" >/dev/null || {
+            echo "missing tag '$v' on origin" >&2
+            exit 1
+          }
+          sha="$(git rev-parse --verify "refs/tags/$v^{commit}")"
+          git fetch origin main --quiet
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "tag $v ($sha) is not on origin/main; merge to main first" >&2
+            exit 1
+          fi
+          git checkout --detach "refs/tags/$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Verify CI passed on tagged commit
+        run: |
+          sha="${{ steps.meta.outputs.sha }}"
+          lookup_ci() {
+            gh run list --workflow ci.yml --commit "$sha" --limit 1 \
+              --json databaseId,status,conclusion,url \
+              --jq 'if length == 0 then "" else .[0] | "\(.databaseId)\t\(.status)\t\(.conclusion // "")\t\(.url)" end'
+          }
+          row="$(lookup_ci)"
+          if [ -z "$row" ]; then
+            for _ in $(seq 1 12); do
+              sleep 5
+              row="$(lookup_ci)"
+              [ -n "$row" ] && break
+            done
+          fi
+          if [ -z "$row" ]; then
+            echo "no ci.yml workflow run found for $sha; push to main and let CI finish first" >&2
+            exit 1
+          fi
+          IFS=$'\t' read -r run_id status conclusion url <<<"$row"
+          if [ "$status" != "completed" ]; then
+            echo "waiting for ci.yml run $run_id ($url)..."
+            gh run watch "$run_id" --exit-status
+            row="$(lookup_ci)"
+            IFS=$'\t' read -r run_id status conclusion url <<<"$row"
+          fi
+          if [ "$status" != "completed" ] || [ "$conclusion" != "success" ]; then
+            echo "ci.yml run $run_id finished with status=$status conclusion=$conclusion ($url)" >&2
+            exit 1
+          fi
+          bad_jobs="$(gh run view "$run_id" --json jobs --jq '[.jobs[] | select(.conclusion != "success") | "\(.name)=\(.conclusion)"] | join(", ")')"
+          if [ -n "$bad_jobs" ]; then
+            echo "non-green jobs in ci.yml run $run_id: $bad_jobs ($url)" >&2
+            exit 1
+          fi
+          echo "ci.yml run $run_id passed for $sha ($url)"
+
+      - name: Build and pack TypeScript client
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+          npm pack
+
+      - name: Create GitHub Release
+        if: ${{ inputs.dry_run != true }}
+        env:
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          v="${{ steps.meta.outputs.version }}"
+          if gh release view "$v" >/dev/null 2>&1; then
+            echo "GitHub release $v already exists" >&2
+            exit 1
+          fi
+          flags=(--title "$v")
+          if [ "${{ inputs.prerelease }}" = "true" ] || [[ "$v" == *-* ]]; then
+            flags+=(--prerelease --latest=false)
+          else
+            flags+=(--latest)
+          fi
+          if [ -n "$RELEASE_NOTES" ]; then
+            flags+=(--notes "$RELEASE_NOTES")
+          else
+            flags+=(--generate-notes)
+          fi
+          gh release create "$v" "${flags[@]}" client/authgo-client-*.tgz
