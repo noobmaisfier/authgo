@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.2 - 2026-12-11
+
+### Dépendances & Requêtes (`qlx v1.8.0`)
+
+- Mise à jour de `github.com/noobmaisfier/qlx` et `github.com/noobmaisfier/qlx/pgxexec` de `v1.7.0` vers `v1.8.0`.
+- Régénération du package `db/` et du `schema.lock` : passage au format d'empreinte v2 (les empreintes couvrent désormais aussi les contraintes PK/unique/FK/exclusion et leurs actions). Aucun symbole généré ne change.
+- Aucune modification de l'API publique d'authgo.
+
 ## v0.3.1 - 2026-12-10
 
 ### Dépendances & Requêtes (`qlx v1.7.0`)
