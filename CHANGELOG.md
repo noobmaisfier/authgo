@@ -1,0 +1,17 @@
+# Changelog
+
+## v0.3.1 - 2026-12-10
+
+### Dépendances & Requêtes (`qlx v1.7.0`)
+
+- Mise à jour de `github.com/noobmaisfier/qlx` et `github.com/noobmaisfier/qlx/pgxexec` de `v1.6.0` vers `v1.7.0`, et passage de `go` à `1.27.5` (correctifs stdlib CVE `GO-2026-7037`, `GO-2026-7038`, `GO-2026-7049`, `GO-2026-7052`).
+- Régénération du package `db/` depuis `schema.lock` (ajout des méthodes `ReturningAll()`).
+- Simplification des requêtes internes avec les nouveautés `qlx v1.7.0` :
+  - `qlx.Cols` pour mutualiser `Select` et `Returning` sur les colonnes `userCols` (`auth_users`) et `sessionCols` (`auth_sessions`) sans dupliquer les listes de colonnes.
+  - `qlx.SelectExists` et `pgxexec.Exists` (`(*Auth).exists`) pour `dbEmailTaken`, `dbMagicLinkRecent` et `qIsTrustedDevice`.
+  - `pgxexec.ExecAffected` (`(*Auth).execAffected` / `execAffectedStmt`) pour les requêtes retournant un nombre de lignes affectées.
+
+### CI / Release
+
+- Ajout de `.github/workflows/ci.yml` : `gofmt`, `go build ./...`, `go build ./example`, `go vet`, `qlx check`, `qlxvet` (`targets=16,17,18,19`), `govulncheck`, tests d'intégration `-race` sur PostgreSQL 16–19, et build du client TypeScript (`client/`).
+- Ajout de `.github/workflows/release.yml` : validation du tag et de la CI verte sur `origin/main` avant création de la GitHub Release et publication de `authgo-client-*.tgz`.

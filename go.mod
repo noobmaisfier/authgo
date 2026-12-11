@@ -1,6 +1,6 @@
 module github.com/noobmaisfier/authgo
 
-go 1.27.4
+go 1.27.5
 
 // `go mod tidy` ajoute le reste (pgx, golang.org/x/crypto...). Ces deux dépendances sont épinglées sur les versions testées.
 require (

@@ -43,6 +43,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.x"
+          check-latest: true
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -136,8 +137,23 @@ jobs:
           else
             flags+=(--latest)
           fi
+          notes_file=""
           if [ -n "$RELEASE_NOTES" ]; then
-            flags+=(--notes "$RELEASE_NOTES")
+            notes_file="$(mktemp)"
+            printf '%s\n' "$RELEASE_NOTES" > "$notes_file"
+          elif [ -f CHANGELOG.md ]; then
+            extracted="$(awk -v v1="## $v" -v v2="## authgo $v" '
+              $0 == v1 || index($0, v1 " ") == 1 || $0 == v2 || index($0, v2 " ") == 1 { found=1; next }
+              found && index($0, "## ") == 1 { exit }
+              found { print }
+            ' CHANGELOG.md)"
+            if [ -n "${extracted//[[:space:]]/}" ]; then
+              notes_file="$(mktemp)"
+              printf '%s\n' "$extracted" > "$notes_file"
+            fi
+          fi
+          if [ -n "$notes_file" ]; then
+            flags+=(--notes-file "$notes_file")
           else
             flags+=(--generate-notes)
           fi
