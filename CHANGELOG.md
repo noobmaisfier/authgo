@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.4 - 2026-12-13
+
+### Dépendances (`qlx v1.9.1`)
+
+- Mise à jour de `github.com/noobmaisfier/qlx` et `github.com/noobmaisfier/qlx/pgxexec` de `v1.9.0` vers `v1.9.1` (correctifs de stabilité et cas limites dans le builder, le cache, `qt`, `pgxexec`, `qjson` et `qlxvet`). Aucun symbole public d'authgo ne change.
+
 ## v0.3.3 - 2026-12-13
 
 ### Dépendances & Requêtes (`qlx v1.9.0`)
