@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.3 - 2026-12-13
+
+### Dépendances & Requêtes (`qlx v1.9.0`)
+
+- Mise à jour de `github.com/noobmaisfier/qlx` et `github.com/noobmaisfier/qlx/pgxexec` de `v1.8.0` vers `v1.9.0`.
+- Régénération du package `db/` et du `schema.lock` (format d'empreinte v6 couvrant le graphe complet des types, domaines, enums et contraintes). Aucun symbole public d'authgo ne change.
+
 ## v0.3.2 - 2026-12-11
 
 ### Dépendances & Requêtes (`qlx v1.8.0`)
